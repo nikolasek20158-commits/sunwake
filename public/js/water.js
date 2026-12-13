@@ -68,7 +68,51 @@ const RIPPLES = [
   [-0.85, -0.53, 7.9, 0.009, 4.4],
 ].map(([dx, dz, k, a, p]) => `g += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * cos(${k.toFixed(3)} * dot(vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}), P.xz) - ${periodicOmega(k).toFixed(6)} * uTime + ${p.toFixed(2)}));`).join('\n    ');
 
-export const MAX_ISLANDS = 48;
+// Distance to the nearest island shore is baked once per map into a small texture,
+// so the water shader reads it once per pixel instead of checking every island.
+const SHORE_RES = 1024;
+const SHORE_LO = -8, SHORE_HI = 56; // metres that the texture can hold
+
+function bakeShore(list) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const i of list) {
+    x0 = Math.min(x0, i.x - i.r); x1 = Math.max(x1, i.x + i.r);
+    z0 = Math.min(z0, i.z - i.r); z1 = Math.max(z1, i.z + i.r);
+  }
+  if (!list.length) { x0 = z0 = -1; x1 = z1 = 1; }
+  const pad = SHORE_HI + 16;
+  const size = Math.max(x1 - x0, z1 - z0) + pad * 2;
+  const minX = (x0 + x1) / 2 - size / 2, minZ = (z0 + z1) / 2 - size / 2;
+  const N = SHORE_RES, cell = size / N;
+  const dist = new Float32Array(N * N).fill(SHORE_HI);
+  for (const isl of list) {
+    const reach = isl.r + SHORE_HI;
+    const i0 = Math.max(0, Math.floor((isl.x - reach - minX) / cell)), i1 = Math.min(N - 1, Math.ceil((isl.x + reach - minX) / cell));
+    const j0 = Math.max(0, Math.floor((isl.z - reach - minZ) / cell)), j1 = Math.min(N - 1, Math.ceil((isl.z + reach - minZ) / cell));
+    for (let j = j0; j <= j1; j++) {
+      const dz = minZ + (j + 0.5) * cell - isl.z;
+      for (let i = i0; i <= i1; i++) {
+        const dx = minX + (i + 0.5) * cell - isl.x;
+        const d = Math.sqrt(dx * dx + dz * dz) - isl.r;
+        const k = j * N + i;
+        if (d < dist[k]) dist[k] = d;
+      }
+    }
+  }
+  const data = new Uint8Array(N * N);
+  const span = SHORE_HI - SHORE_LO;
+  for (let k = 0; k < N * N; k++) {
+    const v = (dist[k] - SHORE_LO) / span;
+    data[k] = Math.round((v < 0 ? 0 : v > 1 ? 1 : v) * 255);
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return { tex, rect: new THREE.Vector4(minX, minZ, 1 / size, 0) };
+}
 
 const VERT = /* glsl */ `
 uniform float uTime;
@@ -113,8 +157,8 @@ uniform vec3 uSunColor;
 uniform vec3 uFogColor;
 uniform float uFogNear;
 uniform float uFogFar;
-uniform vec4 uIslands[${MAX_ISLANDS}];
-uniform int uIslandCount;
+uniform sampler2D uShore;
+uniform vec4 uShoreRect;
 varying vec3 vWorld;
 varying float vH;
 varying float vDist;
@@ -138,24 +182,19 @@ void main() {
     gx += d * A.x; gz += d * A.y;
     crest += A.w * uScale * e;
   }
-  // small ripples (normal only), faded with distance to avoid shimmering
+  // small ripples (normal only), faded with distance to avoid shimmering; skipped where they can't be seen
   vec2 g = vec2(0.0);
-  {
+  float near = 1.0 - smoothstep(30.0, 260.0, vDist);
+  if (near > 0.0) {
     ${RIPPLES}
   }
-  float near = 1.0 - smoothstep(30.0, 260.0, vDist);
   gx += g.x * near; gz += g.y * near;
   float nfade = 1.0 - smoothstep(500.0, 2200.0, vDist) * 0.85;
   vec3 N = normalize(vec3(-gx * nfade, 1.0, -gz * nfade));
   vec3 V = normalize(cameraPosition - P);
 
-  // distance to the nearest island shore -> shallow turquoise water + shore foam
-  float shore = 1e5;
-  for (int i = 0; i < ${MAX_ISLANDS}; i++) {
-    if (i >= uIslandCount) break;
-    vec4 isl = uIslands[i];
-    shore = min(shore, length(P.xz - isl.xy) - isl.z);
-  }
+  // distance to the nearest island shore (baked texture) -> shallow turquoise water + shore foam
+  float shore = texture2D(uShore, (P.xz - uShoreRect.xy) * uShoreRect.z).r * ${(SHORE_HI - SHORE_LO).toFixed(1)} + ${SHORE_LO.toFixed(1)};
   float shallow = 1.0 - smoothstep(0.0, 38.0, shore);
 
   // water body colour
@@ -178,7 +217,8 @@ void main() {
   col += uSunColor * (pow(rs, 700.0) * 14.0 + pow(rs, 80.0) * 0.55) * (0.6 + 0.4 * near);
 
   // foam: wave crests + island shore line
-  float fn = noise(P.xz * 0.9 + vec2(uTime * 0.35, uTime * 0.2)) * 0.6 + noise(P.xz * 2.7 - uTime * 0.4) * 0.4;
+  float fn = 0.5;
+  if (near > 0.0 || shore < 6.0) fn = noise(P.xz * 0.9 + vec2(uTime * 0.35, uTime * 0.2)) * 0.6 + noise(P.xz * 2.7 - uTime * 0.4) * 0.4;
   float crestFoam = smoothstep(0.78, 1.0, c + fn * 0.22) * near;
   float sh = shore + (fn - 0.5) * 3.0 + sin(uTime * 1.3 + P.x * 0.05) * 0.6;
   float shoreFoam = (1.0 - smoothstep(0.0, 3.0, sh)) * step(-4.0, shore);
@@ -186,8 +226,10 @@ void main() {
 
   // haze into the horizon
   float f = smoothstep(uFogNear, uFogFar, vDist);
-  vec3 hz = skyGradient(normalize(vec3(-V.x, 0.0, -V.z) + vec3(0.0, 0.015, 0.0)));
-  col = mix(col, mix(uFogColor, hz, 0.6), f);
+  if (f > 0.0) {
+    vec3 hz = skyGradient(normalize(vec3(-V.x, 0.0, -V.z) + vec3(0.0, 0.015, 0.0)));
+    col = mix(col, mix(uFogColor, hz, 0.6), f);
+  }
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -232,12 +274,13 @@ function buildGrid() {
   return { geo, cell: (2 * R * a) / N };
 }
 
+const _dir = new THREE.Vector3();
+
 export class Water {
   constructor(skyUniforms, preset) {
     const { geo, cell } = buildGrid();
     this.cell = cell;
-    const islands = [];
-    for (let i = 0; i < MAX_ISLANDS; i++) islands.push(new THREE.Vector4(0, 0, -1e4, 0));
+    const shore = bakeShore([]);
     this.uniforms = {
       ...skyUniforms,
       uTime: { value: 0 },
@@ -253,8 +296,8 @@ export class Water {
       uFogColor: { value: new THREE.Color(preset.fog) },
       uFogNear: { value: preset.fogNear },
       uFogFar: { value: preset.fogFar },
-      uIslands: { value: islands },
-      uIslandCount: { value: 0 },
+      uShore: { value: shore.tex },
+      uShoreRect: { value: shore.rect },
     };
     // keep sky uniforms shared (same objects) but give water its own time
     this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, fog: false });
@@ -264,17 +307,14 @@ export class Water {
   }
 
   setIslands(list) {
-    const arr = this.uniforms.uIslands.value;
-    const n = Math.min(list.length, MAX_ISLANDS);
-    for (let i = 0; i < MAX_ISLANDS; i++) {
-      if (i < n) arr[i].set(list[i].x, list[i].z, list[i].r, 0);
-      else arr[i].set(0, 0, -1e4, 0);
-    }
-    this.uniforms.uIslandCount.value = n;
+    const shore = bakeShore(list);
+    this.uniforms.uShore.value.dispose();
+    this.uniforms.uShore.value = shore.tex;
+    this.uniforms.uShoreRect.value.copy(shore.rect);
   }
 
   update(camera, t) {
-    const f = new THREE.Vector3();
+    const f = _dir;
     camera.getWorldDirection(f);
     f.y = 0;
     if (f.lengthSq() < 1e-6) f.set(0, 0, -1);

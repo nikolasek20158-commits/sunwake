@@ -1,7 +1,7 @@
 // Builds a map (islands, props, race course, ramps, coins) and answers physics questions about it.
 import * as THREE from 'three';
 import { Water, waveState, sampleWater } from './water.js';
-import { SKY_PRESETS, makeSkyUniforms, createSky, createLights, createEnvironment } from './sky.js';
+import { SKY_PRESETS, makeSkyUniforms, createSky, createLights, createEnvironment, createBoatEnvironment } from './sky.js';
 import * as M from './models.js';
 import { Track } from './race.js';
 import { mulberry32, smoothstep, clamp } from './util.js';
@@ -26,6 +26,7 @@ export class World {
     scene.fog = new THREE.Fog(p.fog, p.fogNear, p.fogFar);
     scene.background = new THREE.Color(p.horizon);
     scene.environment = createEnvironment(renderer, this.skyUniforms);
+    M.setBoatEnvironment(createBoatEnvironment(renderer, this.skyUniforms));
     this.water = new Water(this.skyUniforms, p);
     scene.add(this.water.mesh);
     this.sunDir = this.skyUniforms.uSunDir.value;

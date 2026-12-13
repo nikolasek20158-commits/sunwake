@@ -122,3 +122,50 @@ export function createEnvironment(renderer, uniforms) {
   pmrem.dispose();
   return rt.texture;
 }
+
+// Reflections for the boats: the same sunset sky above, and the sea below the horizon (with the sun's
+// glitter path), so glossy hulls, chrome and glass look like they are sitting on water.
+export function createBoatEnvironment(renderer, uniforms) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const scene = new THREE.Scene();
+  const sky = createSky(uniforms);
+  sky.scale.setScalar(0.02);
+  scene.add(sky);
+  const sea = new THREE.Mesh(
+    new THREE.SphereGeometry(60, 48, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: { ...uniforms, uSeaFar: { value: new THREE.Color('#1fb3cf') }, uSeaNear: { value: new THREE.Color('#0b5f95') } },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSeaFar;
+        uniform vec3 uSeaNear;
+        varying vec3 vDir;
+        ${SKY_PARS}
+        void main() {
+          vec3 d = normalize(vDir);
+          vec3 sea = mix(uSeaFar, uSeaNear, smoothstep(0.0, -0.45, d.y));
+          vec3 mirrored = skyGradient(vec3(d.x, -d.y, d.z));
+          float fres = 1.0 - smoothstep(0.0, -0.16, d.y);
+          gl_FragColor = vec4(mix(sea, mirrored, 0.25 + 0.6 * fres), 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }),
+  );
+  sea.renderOrder = -5;
+  scene.add(sea);
+  const rt = pmrem.fromScene(scene, 0.03, 0.1, 500);
+  sky.geometry.dispose();
+  sky.material.dispose();
+  sea.geometry.dispose();
+  sea.material.dispose();
+  pmrem.dispose();
+  return rt.texture;
+}

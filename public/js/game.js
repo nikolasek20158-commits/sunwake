@@ -1,16 +1,16 @@
 // The 3D game: boats, solo races with bots, free roam, multiplayer sync, HUD.
 import * as THREE from 'three';
 import { BoatBody, collideStatic, collideBoats, collideBuoys } from './physics.js';
-import { createBoatModel, repaintBoat, disposeObject } from './models.js';
+import { createBoatModel, repaintBoat, disposeObject, animateBoat } from './models.js';
 import { RACE_MAP, FREE_MAP } from './maps.js';
 import { Race } from './race.js';
 import { BotDriver } from './bots.js';
-import { ChaseCamera, OrbitCamera } from './camera.js';
+import { ChaseCamera, OrbitCamera, MouseLook } from './camera.js';
 import { Spray, Wake } from './effects.js';
 import { Minimap } from './minimap.js';
 import { input, pollInput, consume, clearPressed } from './input.js';
 import { waterHeight, WAVE_PERIOD } from './water.js';
-import { BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash } from './catalog.js';
+import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash } from './catalog.js';
 import { clamp, lerp, fmtTime, fmtMoney, ordinal, mulberry32, el } from './util.js';
 
 const H = 1 / 120;              // physics step (s)
@@ -99,6 +99,8 @@ export class Game {
     this.viewShift = 0;
     this.chase = new ChaseCamera(camera);
     this.orbit = new OrbitCamera(camera);
+    this.look = new MouseLook();
+    this.look.attach(renderer.domElement, () => (this.playing ? !this.paused && !this.chatOpen && !this.panelOpen : !!this.show));
     this.spray = new Spray(scene);
     this.minimap = new Minimap(document.getElementById('minimap'));
     this.labels = document.getElementById('labels');
@@ -125,6 +127,26 @@ export class Game {
   }
 
   get playing() { return this.mode === 'race' || this.mode === 'free'; }
+
+  /**
+   * Get every boat's shaders ready while the game loads, and keep them ready: otherwise the
+   * graphics card has to prepare them when a race starts, which freezes the picture for a moment.
+   */
+  warmUp() {
+    const box = new THREE.Group();
+    box.visible = false;
+    for (const def of BOATS) box.add(createBoatModel(def, { number: 7 }));
+    new Wake(box);
+    this.scene.add(box);
+    try { this.renderer.compile(this.scene, this.camera); } catch (e) { console.warn(e); }
+    this.scene.remove(box);
+    // free the shapes, but keep the materials (never disposed) so their shaders stay compiled
+    this.warmMaterials = [];
+    box.traverse((o) => {
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
+      if (o.material) this.warmMaterials.push(o.material);
+    });
+  }
 
   /** Pausing only freezes the world when nobody else is in it. */
   soloSim() { return !this.mp || (this.mode === 'free' && this.remotes.size === 0); }
@@ -222,11 +244,12 @@ export class Game {
     this.hudEl.classList.add(kind);
     this.showHud();
     this.chase.reset();
+    this.look.reset();
     this.setViewShift(0);
     this.paused = false;
     clearPressed();
     this.minimap.setWorld(this.world);
-    this.hud.help.textContent = 'ESC pause · R reset · C camera' + (this.mp ? ' · T chat' : '');
+    this.hud.help.textContent = 'ESC pause · R reset · C camera · RIGHT MOUSE look' + (this.mp ? ' · T chat' : '');
     this.updateGateStates();
     this.updateHud(true);
   }
@@ -542,6 +565,9 @@ export class Game {
     for (const b of this.boats) this.syncModel(b, freeze ? 1 : alpha);
     if (this.show) this.syncModel(this.show, freeze ? 1 : alpha);
     for (const r of this.remotes.values()) this.updateRemote(r, tw);
+    for (const b of this.boats) animateBoat(b.model, dt, b.body);
+    if (this.show) animateBoat(this.show.model, dt, this.show.body);
+    for (const r of this.remotes.values()) animateBoat(r.model, dt, r.body);
 
     // effects
     for (const b of this.boats) { this.emitSpray(b, dt, tw); this.trackWake(b, tw); }
@@ -549,14 +575,15 @@ export class Game {
     this.spray.update(dt, this.camera, this.renderer);
 
     // camera
+    this.look.update(dt);
     if (this.player && this.playing) {
       const M = this.player.model;
       _f.set(0, 0, -1).applyQuaternion(M.quaternion);
       const B = this.player.body;
-      this.chase.update(dt, M.position, _f, Math.hypot(B.vel.x, B.vel.z), B.boosting, this.world, tw);
+      this.chase.update(dt, M.position, _f, Math.hypot(B.vel.x, B.vel.z), B.boosting, this.world, tw, this.look);
     } else if (this.show) {
       const L = this.show.def.length;
-      this.orbit.update(dt, this.show.model.position, tw, L * 1.6 + 3.2, 2.1);
+      this.orbit.update(dt, this.show.model.position, tw, L * 1.6 + 3.2, 2.1, this.look);
     }
 
     this.world.update(tw, dt, this.camera, this.clock);

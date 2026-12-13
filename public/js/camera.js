@@ -1,7 +1,7 @@
-// Chase camera (3 views) + slow orbit camera for menus.
+// Chase camera (3 views) + slow orbit camera for menus + right-mouse look-around.
 import * as THREE from 'three';
 import { waterHeight } from './water.js';
-import { clamp, damp } from './util.js';
+import { clamp, damp, smoothstep, wrapAngle } from './util.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const VIEWS = [
@@ -9,6 +9,82 @@ const VIEWS = [
   { d: 15, h: 5.6, look: 10 },
   { d: 0, h: 1.45, look: 40 },
 ];
+
+const LOOK_SENS = 0.0055; // radians per pixel of mouse movement
+const LOOK_BACK = 4.8;    // how strongly the view glides back after you let go
+
+/** Hold the right mouse button and move the mouse to look around the boat; let go and the view glides back. */
+export class MouseLook {
+  constructor() {
+    this.yaw = 0;    // sideways turn (radians)
+    this.pitch = 0;  // up/down: positive swings the camera up to look down at the boat
+    this.tYaw = 0;
+    this.tPitch = 0;
+    this.vYaw = 0;
+    this.vPitch = 0;
+    this.holding = false;
+  }
+
+  /** allowed() says whether looking around is possible right now (not paused, typing, ...). */
+  attach(el, allowed) {
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 2 || e.pointerType === 'touch' || !allowed()) return;
+      e.preventDefault();
+      this.hold(true);
+      try { el.setPointerCapture(e.pointerId); } catch { /* older browsers */ }
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!this.holding) return;
+      if (!(e.buttons & 2) || !allowed()) { this.hold(false); return; }
+      this.tYaw -= e.movementX * LOOK_SENS;
+      this.tPitch = clamp(this.tPitch + e.movementY * LOOK_SENS, -0.3, 1.15);
+    });
+    el.addEventListener('pointerup', (e) => { if (!(e.buttons & 2)) this.hold(false); });
+    el.addEventListener('pointercancel', () => this.hold(false));
+    el.addEventListener('lostpointercapture', () => this.hold(false));
+    window.addEventListener('blur', () => this.hold(false));
+  }
+
+  hold(on) {
+    if (on === this.holding) return;
+    this.holding = on;
+    document.body.classList.toggle('looking', on);
+    if (on) {
+      this.tYaw = this.yaw;
+      this.tPitch = this.pitch;
+    } else {
+      this.yaw = wrapAngle(this.yaw); // glide back the short way round
+      this.vYaw = 0;
+      this.vPitch = 0;
+    }
+  }
+
+  reset() {
+    this.hold(false);
+    this.yaw = this.pitch = this.vYaw = this.vPitch = 0;
+  }
+
+  update(dt) {
+    if (this.holding) {
+      this.yaw = damp(this.yaw, this.tYaw, 22, dt);
+      this.pitch = damp(this.pitch, this.tPitch, 22, dt);
+      return;
+    }
+    // critically damped spring: starts gently, settles exactly back in place without overshooting
+    const e = Math.exp(-LOOK_BACK * dt);
+    let t = (this.vYaw + LOOK_BACK * this.yaw) * dt;
+    this.vYaw = (this.vYaw - LOOK_BACK * t) * e;
+    this.yaw = (this.yaw + t) * e;
+    t = (this.vPitch + LOOK_BACK * this.pitch) * dt;
+    this.vPitch = (this.vPitch - LOOK_BACK * t) * e;
+    this.pitch = (this.pitch + t) * e;
+    if (Math.abs(this.yaw) < 1e-4 && Math.abs(this.vYaw) < 1e-4) this.yaw = this.vYaw = 0;
+    if (Math.abs(this.pitch) < 1e-4 && Math.abs(this.vPitch) < 1e-4) this.pitch = this.vPitch = 0;
+  }
+
+  get active() { return this.holding || this.yaw !== 0 || this.pitch !== 0; }
+}
 
 export class ChaseCamera {
   constructor(camera) {
@@ -22,14 +98,18 @@ export class ChaseCamera {
     this._f = new THREE.Vector3();
     this._d = new THREE.Vector3();
     this._p = new THREE.Vector3();
+    this._v = new THREE.Vector3();
+    this._l = new THREE.Vector3();
+    this._piv = new THREE.Vector3();
   }
 
   reset() { this.ready = false; }
   cycle() { this.view = (this.view + 1) % VIEWS.length; this.ready = false; }
 
   /** pos/forward/speed come from the boat body (or a remote boat). */
-  update(dt, pos, forward, speed, boosting, world, tw) {
+  update(dt, pos, forward, speed, boosting, world, tw, look = null) {
     const V = VIEWS[this.view];
+    const looking = !!(look && look.active);
     const f = this._f.set(forward.x, 0, forward.z);
     if (f.lengthSq() < 1e-4) f.set(0, 0, -1);
     f.normalize();
@@ -38,7 +118,15 @@ export class ChaseCamera {
       this._p.copy(pos).addScaledVector(Y, V.h).addScaledVector(f, 0.4);
       this.cam.position.copy(this._p);
       this.look.copy(pos).addScaledVector(f, V.look).addScaledVector(Y, 1.0);
-      this.cam.lookAt(this.look);
+      if (looking) {
+        // turn your head from the driver's seat
+        const d = this._v.copy(this.look).sub(this._p);
+        const r = d.length() || 1;
+        const az = Math.atan2(d.x, d.z) + look.yaw;
+        const el = clamp(Math.asin(clamp(d.y / r, -1, 1)) - look.pitch, -1.2, 1.2);
+        const ce = Math.cos(el);
+        this.cam.lookAt(this._p.x + Math.sin(az) * ce * r, this._p.y + Math.sin(el) * r, this._p.z + Math.cos(az) * ce * r);
+      } else this.cam.lookAt(this.look);
     } else {
       const want = this._d.copy(f).multiplyScalar(-(V.d + k * 2.6));
       want.y = V.h + k * 0.5;
@@ -54,7 +142,8 @@ export class ChaseCamera {
       this.look.x = damp(this.look.x, lx, 14, dt);
       this.look.y = damp(this.look.y, ly, 8, dt);
       this.look.z = damp(this.look.z, lz, 14, dt);
-      this.cam.lookAt(this.look);
+      if (looking) this.orbitLook(p, pos, look, world, tw);
+      else this.cam.lookAt(this.look);
     }
     this.shake = damp(this.shake, boosting ? 1 : 0, 6, dt);
     if (this.shake > 0.02) {
@@ -68,6 +157,25 @@ export class ChaseCamera {
       this.cam.updateProjectionMatrix();
     }
   }
+
+  /** Swing the chase camera around the boat by the mouse-look angles. */
+  orbitLook(p, pos, look, world, tw) {
+    const piv = this._piv.set(pos.x, this.baseY + 1.0, pos.z);
+    const v = this._v.copy(p).sub(piv);
+    const r = v.length() || 1;
+    const az = Math.atan2(v.x, v.z) + look.yaw;
+    const el = clamp(Math.asin(clamp(v.y / r, -1, 1)) + look.pitch, -0.1, 1.35);
+    const ce = Math.cos(el);
+    p.set(piv.x + Math.sin(az) * ce * r, piv.y + Math.sin(el) * r, piv.z + Math.cos(az) * ce * r);
+    p.y = Math.max(p.y, waterHeight(p.x, p.z, tw) + 1.1, world ? world.groundAt(p.x, p.z) + 1.6 : -99);
+    this.cam.position.copy(p);
+    // the aim point turns with the camera; looking down from above, it slides onto the boat
+    const L = this._l.copy(this.look).sub(piv);
+    const c = Math.cos(look.yaw), s = Math.sin(look.yaw);
+    const w = 1 - 0.85 * smoothstep(0, 1.1, look.pitch);
+    const lx = (L.x * c + L.z * s) * w, lz = (-L.x * s + L.z * c) * w;
+    this.cam.lookAt(piv.x + lx, piv.y + L.y + Math.max(0, -look.pitch) * 7, piv.z + lz);
+  }
 }
 
 export class OrbitCamera {
@@ -76,14 +184,17 @@ export class OrbitCamera {
     this.angle = 0.7;
     this.target = new THREE.Vector3();
   }
-  update(dt, pos, tw, radius = 11.5, height = 3.4) {
-    this.angle += dt * 0.12;
+  update(dt, pos, tw, radius = 11.5, height = 3.4, look = null) {
+    if (!(look && look.holding)) this.angle += dt * 0.12;
     this.target.x = damp(this.target.x, pos.x, 3, dt);
     this.target.y = damp(this.target.y, pos.y, 3, dt);
     this.target.z = damp(this.target.z, pos.z, 3, dt);
-    const x = this.target.x + Math.sin(this.angle) * radius;
-    const z = this.target.z + Math.cos(this.angle) * radius;
-    const y = Math.max(this.target.y + height, waterHeight(x, z, tw) + 1.2);
+    const ang = this.angle + (look ? look.yaw : 0);
+    const lift = look ? clamp(look.pitch, -0.3, 1.15) : 0;
+    const flat = radius * Math.cos(lift);
+    const x = this.target.x + Math.sin(ang) * flat;
+    const z = this.target.z + Math.cos(ang) * flat;
+    const y = Math.max(this.target.y + height + Math.sin(lift) * radius, waterHeight(x, z, tw) + 1.2);
     this.cam.position.set(x, y, z);
     this.cam.lookAt(this.target.x, this.target.y + 0.9, this.target.z);
     if (Math.abs(this.cam.fov - 50) > 0.01) {

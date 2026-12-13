@@ -1,6 +1,7 @@
 // SUNWAKE — starts the 3D view and runs the menus: accounts, garage, friends, rooms, chat.
 import * as THREE from 'three';
 import { World } from './world.js';
+import { Graphics } from './perf.js';
 import { Game } from './game.js';
 import { Net } from './net.js';
 import { Sound } from './audio.js';
@@ -38,7 +39,7 @@ try {
   $('boot-msg').textContent = 'Your browser could not start 3D graphics (WebGL). Try an up-to-date Chrome, Edge, Firefox or Safari.';
   throw e;
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const gfx = new Graphics(renderer); // picks the resolution (and keeps adjusting it in AUTO mode)
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -53,6 +54,7 @@ const sound = new Sound();
 const net = new Net();
 const game = new Game({ renderer, scene, camera, world, sound, net, app });
 const touchOn = setupTouch($('touch'));
+game.warmUp();
 
 let last = performance.now(), frames = 0, errors = 0;
 function loop(now) {
@@ -64,6 +66,7 @@ function loop(now) {
   } catch (e) {
     if (errors++ < 5) console.error(e);
   }
+  gfx.frame(dt * 1000, game.playing && !game.paused);
   if (++frames === 3) $('boot').classList.add('gone');
 }
 requestAnimationFrame(loop);
@@ -324,6 +327,23 @@ for (const b of document.querySelectorAll('#menu-nav button')) {
 }
 for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('click', () => goMenu());
 $('btn-sound').addEventListener('click', () => { sound.init(); sound.setEnabled(!sound.enabled); renderMenu(); });
+
+const GFX_INFO = {
+  auto: 'Graphics: AUTO. Adjusts the sharpness by itself to keep the game smooth.',
+  high: 'Graphics: HIGH. Always full sharpness (needs a fast computer).',
+  low: 'Graphics: LOW. Fewer pixels for slower computers. Smoothest, a bit softer.',
+};
+function renderGfx() {
+  $('btn-gfx').textContent = gfx.label();
+  $('pz-gfx').textContent = gfx.label();
+}
+for (const id of ['btn-gfx', 'pz-gfx']) {
+  $(id).addEventListener('click', () => {
+    toast(GFX_INFO[gfx.cycle()]);
+    renderGfx();
+  });
+}
+renderGfx();
 $('btn-logout').addEventListener('click', async () => {
   const key = net.offline ? 'sw_token_off' : 'sw_token';
   await leaveRoom();

@@ -41,10 +41,15 @@ your progress is kept in that browser.
 | Shift or Space | Nitro (refills over time and while airborne) |
 | R | Reset boat |
 | C | Change camera |
+| Hold right mouse button + move | Look around the boat (the view glides back when you let go) |
 | T or Enter | Chat (when friends are in your room) |
 | Esc | Pause |
 
 Gamepads work too (left stick, RT/LT, A for nitro), and phones/tablets get touch buttons.
+
+**GRAPHICS** (main menu and pause menu): **AUTO** (default) watches the frame rate while you play and
+adjusts the sharpness by itself to stay smooth, and remembers what your computer can handle.
+**HIGH** always draws at full sharpness, and **LOW** draws fewer pixels for slow computers.
 
 ## What's in it
 
@@ -64,7 +69,7 @@ Gamepads work too (left stick, RT/LT, A for nitro), and phones/tablets get touch
 - `server.js` - web server, accounts, friends, rooms, races (plain Node.js, built-in WebSocket)
 - `public/index.html`, `public/css/style.css` - the page and menus
 - `public/js/` - the game: `game.js` (game loop), `physics.js`, `water.js`, `world.js`, `maps.js`, `models.js`,
-  `bots.js`, `race.js`, `net.js`, `main.js` (menus) and friends
+  `bots.js`, `race.js`, `net.js`, `camera.js` (cameras and mouse look), `perf.js` (AUTO graphics), `main.js` (menus) and friends
 
 ## Keep accounts when hosting for free (Render)
 

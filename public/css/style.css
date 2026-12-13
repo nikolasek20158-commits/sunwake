@@ -283,6 +283,7 @@ input { -webkit-user-select: text; user-select: text; }
 #boost-fx.on { opacity: 1; }
 
 /* name tags */
+body.looking, body.looking * { cursor: grabbing !important; }
 #labels { position: fixed; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; }
 .tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); white-space: nowrap; font: 700 12px var(--mono); letter-spacing: .06em; background: rgba(6,18,48,.72); padding: 3px 8px; border-left: 3px solid var(--cyan); color: #fff; }
 .tag.bot { border-left-color: #9aa6c4; color: #dde4f5; }
