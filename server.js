@@ -24,12 +24,57 @@ const MAX_FRAME = 64 * 1024;
 
 /* ------------------------------------------------------------------ storage */
 
+// Accounts live in one JSON document. It is always written to data/db.json, and when
+// UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN are set (free at upstash.com) it is also
+// saved online, so accounts survive restarts on hosts that wipe their disk (like Render's free plan).
+const CLOUD_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').trim().replace(/\/+$/, '');
+const CLOUD_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '').trim();
+const CLOUD_KEY = process.env.DB_KEY || 'sunwake:db';
+const cloudOn = Boolean(CLOUD_URL && CLOUD_TOKEN);
+
+async function cloudCall(cmd) {
+  const res = await fetch(CLOUD_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${CLOUD_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(cmd),
+    signal: AbortSignal.timeout(15000),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.error) throw new Error(out.error || `HTTP ${res.status}`);
+  return out.result;
+}
+
+function useDb(raw) {
+  return raw && typeof raw === 'object' ? { users: raw.users || {}, laps: raw.laps || {} } : { users: {}, laps: {} };
+}
+
 let db = { users: {}, laps: {} };
 try {
-  const raw = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  if (raw && typeof raw === 'object') db = { users: raw.users || {}, laps: raw.laps || {} };
+  db = useDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
 } catch (e) {
   if (e.code !== 'ENOENT') console.warn('Could not read', DB_FILE, '-', e.message);
+}
+if (cloudOn) {
+  // Never start with an empty list if the online save can't be reached: that would wipe it.
+  let loaded = false;
+  for (let i = 1; i <= 5 && !loaded; i++) {
+    try {
+      const text = await cloudCall(['GET', CLOUD_KEY]);
+      if (text) db = useDb(JSON.parse(text));
+      loaded = true;
+      console.log(`  Online save: loaded ${Object.keys(db.users).length} accounts`);
+    } catch (e) {
+      console.error(`  Online save: could not load (try ${i}/5): ${e.message}`);
+      if (i < 5) await new Promise((r) => setTimeout(r, 2000 * i));
+    }
+  }
+  if (!loaded) {
+    console.error('  Online save unreachable. Stopping instead of starting with no accounts. Check UPSTASH_REDIS_REST_URL / _TOKEN.');
+    process.exit(1);
+  }
+} else if (process.env.RENDER && !process.env.DATA_DIR) {
+  console.warn('\n  WARNING: no online save is set up. Render wipes data/db.json when the server sleeps or restarts,');
+  console.warn('  so all accounts will be lost. Add UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (see README).\n');
 }
 
 const tokenIndex = new Map(); // session token -> user key
@@ -39,6 +84,7 @@ let saveTimer = null;
 function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => { saveTimer = null; writeNow(); }, 600);
+  cloudSave();
 }
 function writeNow() {
   try {
@@ -50,9 +96,38 @@ function writeNow() {
     console.error('Saving failed:', e.message);
   }
 }
-function shutdown() {
+
+// online save: at most one upload every few seconds, retried if it fails
+const CLOUD_EVERY = 4000;
+let cloudDirty = false, cloudTimer = null, cloudBusy = null;
+function cloudSave() {
+  if (!cloudOn) return;
+  cloudDirty = true;
+  if (!cloudTimer && !cloudBusy) cloudTimer = setTimeout(cloudFlush, CLOUD_EVERY);
+}
+async function cloudFlush() {
+  cloudTimer = null;
+  if (!cloudOn || !cloudDirty || cloudBusy) return cloudBusy;
+  cloudDirty = false;
+  cloudBusy = cloudCall(['SET', CLOUD_KEY, JSON.stringify(db)])
+    .catch((e) => { console.error('Online save failed, retrying:', e.message); cloudDirty = true; })
+    .finally(() => {
+      cloudBusy = null;
+      if (cloudDirty && !cloudTimer) cloudTimer = setTimeout(cloudFlush, CLOUD_EVERY);
+    });
+  return cloudBusy;
+}
+
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   if (saveTimer) clearTimeout(saveTimer);
   writeNow();
+  if (cloudOn) {
+    if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
+    try { await cloudBusy; if (cloudDirty) await cloudFlush(); } catch { /* logged above */ }
+  }
   process.exit(0);
 }
 process.on('SIGINT', shutdown);
@@ -847,5 +922,6 @@ server.listen(PORT, () => {
   console.log('\n  SUNWAKE server is running!');
   console.log(`  Play here:            http://localhost:${PORT}`);
   for (const ip of lan) console.log(`  Friends on your Wi-Fi: http://${ip}:${PORT}`);
-  console.log(`  Accounts are saved in ${path.relative(process.cwd(), DB_FILE) || DB_FILE}\n`);
+  console.log(cloudOn ? '  Accounts are saved online (Upstash) and in ' + (path.relative(process.cwd(), DB_FILE) || DB_FILE) + '\n'
+    : `  Accounts are saved in ${path.relative(process.cwd(), DB_FILE) || DB_FILE}\n`);
 });

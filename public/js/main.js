@@ -221,7 +221,14 @@ async function tryResume() {
         goMenu();
       } else if (app.screen === 'lobby') goMenu();
     }
-  } catch {
+  } catch (e) {
+    // Only forget the login when the server really doesn't know it. A slow or waking server
+    // (timeouts, dropped connection) keeps you logged in and tries again when it reconnects.
+    if (!/expired|log in/i.test(e.message)) {
+      if (!app.authed) setConn(null, 'Server is waking up… logging you in again in a moment');
+      if (net.connected) setTimeout(tryResume, 3000);
+      return;
+    }
     localStorage.removeItem('sw_token');
     if (app.authed) { app.authed = false; showAuth('Please log in again.'); } else showAuth();
   }

@@ -65,3 +65,14 @@ Gamepads work too (left stick, RT/LT, A for nitro), and phones/tablets get touch
 - `public/index.html`, `public/css/style.css` - the page and menus
 - `public/js/` - the game: `game.js` (game loop), `physics.js`, `water.js`, `world.js`, `maps.js`, `models.js`,
   `bots.js`, `race.js`, `net.js`, `main.js` (menus) and friends
+
+## Keep accounts when hosting for free (Render)
+
+Render's free plan wipes the server's files whenever it sleeps or restarts, which deletes every account.
+Fix it with a free online save from Upstash:
+
+1. Make a free account at upstash.com, then **Create Database** (Redis, free plan, the region closest to your Render server).
+2. On the database page, under **REST API**, copy `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+3. In Render: your service → **Environment** → add both as environment variables → **Save, rebuild and deploy**.
+
+The server log then says `Accounts are saved online (Upstash)`. Admin accounts are set with `ADMIN_NAMES` (default `NetriXxdev`).
