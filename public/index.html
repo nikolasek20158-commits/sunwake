@@ -199,6 +199,10 @@
       <h2 class="title">PAUSED</h2>
       <button class="cta" id="pz-resume" type="button"><span>RESUME</span><i>»</i></button>
       <button class="ghost" id="pz-reset" type="button">RESET BOAT</button>
+      <div id="pz-players-wrap" class="hidden">
+        <div class="lbl">PLAYERS HERE · JUMP TO THEM</div>
+        <ul class="list" id="pz-players"></ul>
+      </div>
       <button class="ghost" id="pz-invite" type="button">INVITE FRIENDS</button>
       <ul class="list hidden" id="pz-friends"></ul>
       <button class="ghost" id="pz-quit" type="button">QUIT TO MENU</button>
@@ -244,6 +248,34 @@
   <div id="touch" class="hidden">
     <div class="tl"><button data-k="left">◀</button><button data-k="right">▶</button></div>
     <div class="tr"><button data-k="nitro" class="nitro">N2O</button><button data-k="brake">▼</button><button data-k="gas" class="gas">▲</button></div>
+  </div>
+
+  <!-- ================= ADMIN PANEL (double-tap P) ================= -->
+  <div id="admin" class="hidden" role="dialog" aria-label="Admin panel">
+    <div class="adm-head">
+      <div class="eyebrow"><svg class="ic"><use href="#i-trophy"/></svg>ADMIN PANEL</div>
+      <button class="mini no" id="adm-close" type="button">✕ CLOSE</button>
+    </div>
+    <form id="adm-form" autocomplete="off">
+      <span class="lbl">GIVE MONEY TO</span>
+      <div class="adm-row">
+        <input id="adm-name" maxlength="16" spellcheck="false" placeholder="Player username">
+        <button class="mini go" id="adm-me" type="button">ME</button>
+      </div>
+      <span class="lbl">AMOUNT</span>
+      <div class="adm-row">
+        <input id="adm-amount" type="number" step="1" value="1000" placeholder="Amount">
+        <button class="cta small" type="submit"><span>GIVE</span><i>»</i></button>
+      </div>
+      <div class="adm-quick" id="adm-quick"></div>
+      <p class="error" id="adm-error"></p>
+    </form>
+    <div class="adm-row adm-search">
+      <span class="lbl">PLAYERS <span id="adm-total"></span></span>
+      <input id="adm-q" maxlength="16" spellcheck="false" placeholder="Search…">
+    </div>
+    <ul class="list" id="adm-players"></ul>
+    <p class="hint">Double-tap <b>P</b> to open or close. Negative amounts take money away.</p>
   </div>
 
   <div id="toasts"></div>

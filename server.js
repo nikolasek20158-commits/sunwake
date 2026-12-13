@@ -18,6 +18,8 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+// Accounts with the admin panel (double-tap P in game). Change with ADMIN_NAMES=Name1,Name2
+const ADMINS = new Set(String(process.env.ADMIN_NAMES || 'NetriXxdev').split(',').map((n) => n.trim().toLowerCase()).filter(Boolean));
 const MAX_FRAME = 64 * 1024;
 
 /* ------------------------------------------------------------------ storage */
@@ -74,7 +76,10 @@ function newUser(name, password) {
 }
 
 function profileOf(u) {
-  return { name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number };
+  return {
+    name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number,
+    admin: ADMINS.has(u.name.toLowerCase()),
+  };
 }
 
 function issueToken(key) {
@@ -744,6 +749,36 @@ const handlers = {
     maybeFinishRace(r);
     return {};
   },
+  /* ---------- admin panel */
+  adminPlayers(c, { q }) {
+    if (!ADMINS.has(c.key)) fail('Admins only');
+    const query = typeof q === 'string' ? q.trim().toLowerCase().slice(0, 16) : '';
+    const players = Object.entries(db.users)
+      .filter(([k]) => !query || k.includes(query))
+      .map(([k, u]) => ({ name: u.name, money: u.money, online: online.has(k), boat: u.boat }))
+      .sort((a, b) => (b.online - a.online) || (b.money - a.money))
+      .slice(0, 60);
+    return { players, total: Object.keys(db.users).length };
+  },
+  adminGive(c, { name, amount }) {
+    if (!ADMINS.has(c.key)) fail('Admins only');
+    const tk = keyOf(name);
+    const t = db.users[tk];
+    if (!t) fail(`No player is called "${String(name || '').trim().slice(0, 20)}"`);
+    if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 1e9) fail('Amount must be a whole number (max 1,000,000,000)');
+    const before = t.money;
+    t.money = Math.max(0, Math.min(1e12, t.money + amount));
+    const given = t.money - before;
+    save();
+    if (tk !== c.key) {
+      pushProfile(tk);
+      if (given > 0) toast(tk, `An admin gave you $${given.toLocaleString('en-US')}!`, 'money');
+      else if (given < 0) toast(tk, `An admin took $${(-given).toLocaleString('en-US')}`, 'err');
+    }
+    console.log(`[admin] ${me(c).name} -> ${t.name}: ${given >= 0 ? '+' : ''}${given}`);
+    return { name: t.name, money: t.money, given, profile: tk === c.key ? profileOf(t) : undefined };
+  },
+
   chat(c, { text }) {
     const r = c.room;
     if (!r) return {};

@@ -336,3 +336,19 @@ body.chatting #chat-log li.old { opacity: 1; }
   .standings { display: none !important; }
   .hud-br { bottom: 120px; }
 }
+
+/* ---------- admin panel ---------- */
+#admin { position: fixed; top: 74px; right: 24px; z-index: 46; width: min(440px, 94vw); max-height: calc(100vh - 98px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; background: rgba(6,18,48,.97); border: 2px solid var(--yellow); box-shadow: 0 16px 40px rgba(0,0,0,.5); font-family: var(--mono); }
+#admin .adm-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+#admin .eyebrow { margin: 0; color: var(--yellow); }
+#admin form { display: flex; flex-direction: column; gap: 8px; }
+#admin .adm-row { display: flex; gap: 8px; align-items: center; }
+#admin input { flex: 1; min-width: 0; font: 700 14px var(--mono); color: #fff; background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.22); padding: 9px 11px; outline: none; }
+#admin input:focus { border-color: var(--cyan); }
+#admin .cta.small { min-width: 0; padding-right: 16px; }
+#admin .adm-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+#admin .adm-search { justify-content: space-between; margin-top: 6px; }
+#admin .adm-search input { max-width: 170px; padding: 6px 9px; font-size: 12px; }
+#admin .list li { padding: 7px 10px; }
+#admin .list li .nm { font-size: 14px; }
+#admin .error { margin: 0; min-height: 0; }

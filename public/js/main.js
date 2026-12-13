@@ -111,6 +111,7 @@ app.setMoney = (m) => {
 };
 app.onEscape = () => {
   if (app.chatOpen) return;
+  if (!$('admin').classList.contains('hidden')) { toggleAdmin(false); return; }
   if (app.screen === 'play') { if (app.pauseOpen) closePause(); else openPause(); }
   else if (app.screen === 'race' || app.screen === 'garage' || app.screen === 'friends') goMenu();
 };
@@ -133,6 +134,8 @@ for (const b of document.querySelectorAll('#scr-auth .tab')) b.addEventListener(
 
 function showAuth(errText = '') {
   closePause();
+  setHidden('admin', true);
+  game.panelOpen = false;
   app.screen = 'auth';
   showScreen('auth');
   setHidden('topbar', true);
@@ -705,7 +708,7 @@ function onRoom(room) {
   }
   if (app.screen === 'lobby') renderLobby();
   if (app.screen === 'friends') renderFriends();
-  if (app.pauseOpen) renderPauseFriends();
+  if (app.pauseOpen) { renderPauseFriends(); renderPausePlayers(); }
   updateChatVisibility();
 }
 
@@ -763,14 +766,15 @@ function renderLobby() {
   if (open > 0) ul.append(el('li', { class: 'empty', text: `${open} open slot${open > 1 ? 's' : ''} · invite friends →` }));
   const cfg = (o) => net.request('roomConfig', o).catch((e) => toast(e.message, 'err'));
   seg($('lobby-laps'), LAP_OPTIONS.map((l) => ({ value: l, label: String(l) })), r.laps, (v) => cfg({ laps: v }), !host);
-  seg($('lobby-bots'), [0, 1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })), r.bots, (v) => cfg({ bots: v }), !host);
+  seg($('lobby-bots'), [0, 1, 2, 3, 4, 5].map((n) => ({ value: n, label: n === 0 ? 'NONE' : String(n) })), r.bots, (v) => cfg({ bots: v }), !host);
   seg($('lobby-diff'), Object.values(DIFFICULTIES).map((d) => ({ value: d.id, label: d.name })), r.difficulty, (v) => cfg({ difficulty: v }), !host);
   const racers = Math.min(8, r.members.length + r.bots);
+  const grid = r.bots === 0 ? `Friends only, no bots (${racers} boat${racers > 1 ? 's' : ''}).` : `${racers} boats on the grid.`;
   $('lobby-hint').textContent = r.state !== 'lobby'
     ? 'A race is running in this room. Hang tight!'
     : host
-      ? `${racers} boats on the grid. ${r.members.length < 2 ? 'Invite friends from the list, or race the bots.' : 'Everyone ready? Hit start!'}`
-      : `Waiting for ${r.host} to start the race… (${racers} boats on the grid)`;
+      ? `${grid} ${r.members.length < 2 ? 'Invite friends from the list' + (r.bots ? ', or race the bots.' : '.') : 'Everyone ready? Hit start!'}`
+      : `Waiting for ${r.host} to start the race… ${grid}`;
   $('lobby-start').disabled = !host || r.state !== 'lobby';
   const fl = $('lobby-friends');
   fl.textContent = '';
@@ -801,6 +805,7 @@ function openPause() {
     : (game.mp ? 'FREE ROAM · ONLINE' : 'FREE ROAM · SUNSET ISLANDS');
   setHidden('pz-invite', !(game.mode === 'free' && game.mp));
   setHidden('pz-friends', true);
+  renderPausePlayers();
   $('pz-reset').disabled = !!(game.player && game.player.driver);
 }
 
@@ -809,6 +814,23 @@ function closePause() {
   app.pauseOpen = false;
   game.setPaused(false);
   showScreen(null);
+}
+
+function renderPausePlayers() {
+  const list = game.mode === 'free' && game.mp ? game.otherPlayers() : [];
+  setHidden('pz-players-wrap', !list.length);
+  const ul = $('pz-players');
+  ul.textContent = '';
+  for (const p of list) {
+    ul.append(el('li', {}, [
+      el('span', { class: 'sdot' + (p.seen ? ' on' : '') }),
+      el('span', { class: 'nm', text: p.name }),
+      el('span', { class: 'acts' }, [miniBtn('GO TO', 'cy', async () => {
+        if (game.teleportTo(p.name)) closePause();
+        else toast(`Can't find ${p.name} on the water yet`, 'err');
+      })]),
+    ]));
+  }
 }
 
 function renderPauseFriends() {
@@ -888,6 +910,95 @@ function addChat(from, text) {
   setTimeout(() => li.classList.add('old'), 9000);
   if (app.profile && from !== app.profile.name) sound.play('click');
 }
+
+/* ------------------------------------------------------------------ admin panel (double-tap P) */
+
+let lastP = 0;
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyP' || e.repeat) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (!app.profile || !app.profile.admin || net.offline) return;
+  const now = performance.now();
+  if (now - lastP < 450) { lastP = 0; toggleAdmin(); } else lastP = now;
+});
+
+function toggleAdmin(open = $('admin').classList.contains('hidden')) {
+  if (open && !(app.profile && app.profile.admin)) return;
+  setHidden('admin', !open);
+  game.panelOpen = open;
+  if (open) {
+    if (!$('adm-name').value) $('adm-name').value = app.profile.name;
+    $('adm-error').textContent = '';
+    loadAdminPlayers();
+  } else if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+}
+
+const shortMoney = (v) => (v >= 1e6 ? v / 1e6 + 'M' : v >= 1e3 ? v / 1e3 + 'K' : String(v));
+for (const v of [1000, 10000, 100000, 1000000]) {
+  const b = el('button', { type: 'button', class: 'mini', text: '$' + shortMoney(v) });
+  b.addEventListener('click', () => { $('adm-amount').value = v; });
+  $('adm-quick').append(b);
+}
+$('adm-close').addEventListener('click', () => toggleAdmin(false));
+$('adm-me').addEventListener('click', () => { $('adm-name').value = app.profile.name; });
+$('adm-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  adminGive($('adm-name').value.trim(), parseInt($('adm-amount').value, 10));
+});
+let admTimer = 0;
+$('adm-q').addEventListener('input', () => { clearTimeout(admTimer); admTimer = setTimeout(loadAdminPlayers, 250); });
+
+async function adminGive(name, amount) {
+  const err = $('adm-error');
+  err.textContent = '';
+  if (!name) { err.textContent = 'Type a username'; return; }
+  if (!Number.isInteger(amount) || amount === 0) { err.textContent = 'Type an amount'; return; }
+  try {
+    const res = await net.request('adminGive', { name, amount });
+    if (res.profile) {
+      app.profile = res.profile;
+      updateTopbar();
+      if (app.screen === 'menu') renderMenu();
+      if (app.screen === 'garage') renderGarage();
+      if (app.screen === 'race') renderRaceSetup();
+    }
+    toast(res.given >= 0 ? `Gave ${fmtMoney(res.given)} to ${res.name} · now ${fmtMoney(res.money)}` : `Took ${fmtMoney(-res.given)} from ${res.name} · now ${fmtMoney(res.money)}`, 'money');
+    sound.play('cash');
+    loadAdminPlayers();
+  } catch (ex) {
+    err.textContent = ex.message;
+    sound.play('error');
+  }
+}
+
+async function loadAdminPlayers() {
+  const ul = $('adm-players');
+  try {
+    const res = await net.request('adminPlayers', { q: $('adm-q').value });
+    $('adm-total').textContent = `· ${res.total}`;
+    ul.textContent = '';
+    if (!res.players.length) ul.append(el('li', { class: 'empty', text: 'No players found' }));
+    for (const p of res.players) {
+      const mine = app.profile && p.name === app.profile.name;
+      ul.append(el('li', {}, [
+        el('span', { class: 'sdot' + (p.online ? ' on' : '') }),
+        el('span', { class: 'nm', text: p.name + (mine ? ' (you)' : '') }, [el('span', { class: 'st' + (p.online ? ' on' : ''), text: fmtMoney(p.money) + (p.online ? ' · online' : '') })]),
+        el('span', { class: 'acts' }, [
+          miniBtn('+1K', 'go', () => adminGive(p.name, 1000)),
+          miniBtn('+10K', 'go', () => adminGive(p.name, 10000)),
+          miniBtn('PICK', '', async () => { $('adm-name').value = p.name; }),
+        ]),
+      ]));
+    }
+  } catch (e) {
+    ul.textContent = '';
+    ul.append(el('li', { class: 'empty', text: e.message }));
+  }
+}
+
+// handy for testing on your own computer
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.SUNWAKE = { game, app, net };
 
 /* ------------------------------------------------------------------ start */
 

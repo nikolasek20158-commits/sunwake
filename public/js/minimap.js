@@ -121,7 +121,14 @@ export class Minimap {
     for (const b of boats) {
       if (b.me) continue;
       c.fillStyle = b.color || '#ffffff';
-      tri(b, 5);
+      const x = X(b.x), z = Z(b.z), dx = x - H, dz = z - H, d = Math.hypot(dx, dz), lim = H - 9;
+      if (b.pin && d > lim) {
+        // far away: show a marker on the rim pointing towards them
+        const ex = H + (dx / d) * lim, ez = H + (dz / d) * lim;
+        c.beginPath(); c.arc(ex, ez, 5.5, 0, Math.PI * 2); c.fill(); c.stroke();
+        continue;
+      }
+      tri(b, b.pin ? 6 : 5);
     }
     c.fillStyle = '#ffc93c';
     c.lineWidth = 1.5;

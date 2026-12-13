@@ -94,6 +94,7 @@ export class Game {
     this.isHost = false;
     this.paused = false;
     this.chatOpen = false;
+    this.panelOpen = false;
     this.hudOn = false;
     this.viewShift = 0;
     this.chase = new ChaseCamera(camera);
@@ -397,6 +398,7 @@ export class Game {
     const a = Math.random() * Math.PI * 2, d = this.mp ? 8 + Math.random() * 22 : 0;
     p.place(sp.x + Math.cos(a) * d, sp.z + Math.sin(a) * d, sp.yaw, this.tw);
     this.coinsGot = 0;
+    this.mode = 'free';
     if (room) this.syncMembers(room.members, profile.name);
     this.enterPlay('free');
   }
@@ -438,6 +440,9 @@ export class Game {
     if (!Array.isArray(d) || d.length < 13) return;
     const s = r.snaps;
     if (s.length && ts <= s[s.length - 1].ts) return;
+    // how far behind our clock this sender's timestamps arrive (latency + clock mismatch)
+    const lag = this.net.now() - ts;
+    r.lag = r.lag == null || lag < r.lag ? lag : r.lag + (lag - r.lag) * 0.02;
     s.push({ ts, d });
     if (s.length > 40) s.shift();
     r.seen = true;
@@ -473,7 +478,7 @@ export class Game {
     if (!s.length) return;
     if (performance.now() - r.lastSnap > 4000) { M.visible = false; return; }
     M.visible = true;
-    const rt = this.net.now() - INTERP_DELAY;
+    const rt = this.net.now() - (r.lag || 0) - INTERP_DELAY;
     while (s.length > 2 && s[1].ts < rt - 1000) s.shift();
     let a = null, b = null;
     for (let i = s.length - 1; i >= 0; i--) if (s[i].ts <= rt) { a = s[i]; b = s[i + 1] || null; break; }
@@ -565,7 +570,7 @@ export class Game {
 
   handleKeys() {
     if (consume('Escape')) this.app.onEscape();
-    if (!this.playing || this.paused || this.chatOpen) { consume('KeyR'); consume('KeyC'); consume('KeyT'); consume('Enter'); return; }
+    if (!this.playing || this.paused || this.chatOpen || this.panelOpen) { consume('KeyR'); consume('KeyC'); consume('KeyT'); consume('Enter'); return; }
     if (consume('KeyR')) this.resetPlayer();
     if (consume('KeyC')) this.chase.cycle();
     if (consume('KeyT') || consume('Enter')) this.app.onChatKey();
@@ -574,7 +579,7 @@ export class Game {
   applyControls(dt) {
     const p = this.player;
     if (p && !p.driver) {
-      const blocked = this.paused || this.chatOpen || !this.hudOn;
+      const blocked = this.paused || this.chatOpen || this.panelOpen || !this.hudOn;
       p.body.throttle = blocked ? 0 : input.throttle;
       p.body.steer = blocked ? 0 : input.steer;
       p.body.boostWanted = !blocked && input.nitro;
@@ -816,7 +821,7 @@ export class Game {
     }
     for (const r of this.remotes.values()) {
       if (!r.seen || !r.model.visible) continue;
-      list.push({ x: r.body.pos.x, z: r.body.pos.z, fx: r.body.forward.x, fz: r.body.forward.z, color: r.isBot ? '#e4e9f5' : '#38e1ff' });
+      list.push({ x: r.body.pos.x, z: r.body.pos.z, fx: r.body.forward.x, fz: r.body.forward.z, color: r.isBot ? '#e4e9f5' : '#38e1ff', pin: !r.isBot });
     }
     let gate = null;
     if (this.race && p.racer && !p.racer.finished) gate = this.race.gates[p.racer.next];
@@ -833,10 +838,17 @@ export class Game {
       _v.copy(b.model.position);
       _v.y += 2.4;
       const dist = _v.distanceTo(cam);
+      // friends in free roam: always tagged, with the distance, so you can find each other
+      const friend = this.mode === 'free' && b.kind === 'remote' && !b.isBot;
+      const maxD = friend ? 6000 : 340;
       _v.project(this.camera);
-      if (_v.z > 1 || dist > 340 || Math.abs(_v.x) > 1.2 || Math.abs(_v.y) > 1.2) { e.style.display = 'none'; return; }
+      if (_v.z > 1 || dist > maxD || Math.abs(_v.x) > 1.2 || Math.abs(_v.y) > 1.2) { e.style.display = 'none'; return; }
+      if (friend) {
+        const t = dist > 60 ? `${b.name} · ${Math.round(dist / 10) * 10} m` : b.name;
+        if (e.textContent !== t) e.textContent = t;
+      }
       e.style.display = '';
-      e.style.opacity = dist > 220 ? String(clamp((340 - dist) / 120, 0, 1)) : '1';
+      e.style.opacity = !friend && dist > 220 ? String(clamp((340 - dist) / 120, 0, 1)) : '1';
       e.style.transform = `translate3d(${((_v.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_v.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) translate(-50%, -100%)`;
     };
     for (const b of this.boats) show(b);
@@ -945,6 +957,28 @@ export class Game {
     const e = el('div', { class: 'popup' + (cyan ? ' cy' : ''), text });
     this.hud.pops.append(e);
     setTimeout(() => e.remove(), 1700);
+  }
+
+  /** Free roam: jump into the water right next to another player. */
+  teleportTo(name) {
+    const r = this.remotes.get(name), p = this.player;
+    if (!r || !r.seen || !p || this.mode !== 'free') return false;
+    const B = r.body;
+    for (const [a, sd] of [[-14, 0], [0, 10], [0, -10], [-24, 6], [14, 0], [0, 22], [0, -22]]) {
+      const x = B.pos.x + B.forward.x * a + B.rightV.x * sd;
+      const z = B.pos.z + B.forward.z * a + B.rightV.z * sd;
+      if (this.world.groundAt(x, z) < -1.5) {
+        p.place(x, z, B.yaw, this.tw);
+        this.chase.reset();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Names of the other real players in this free-roam room (for the pause menu). */
+  otherPlayers() {
+    return [...this.remotes.values()].filter((r) => !r.isBot).map((r) => ({ name: r.name, seen: r.seen && r.model.visible }));
   }
 
   setPaused(p) {
