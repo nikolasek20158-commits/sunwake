@@ -1,4 +1,4 @@
-// Chase camera (3 views) + slow orbit camera for menus + right-mouse look-around.
+// Chase camera (3 views) + slow orbit camera for menus + look-around (right mouse, or a finger on phones).
 import * as THREE from 'three';
 import { waterHeight } from './water.js';
 import { clamp, damp, smoothstep, wrapAngle } from './util.js';
@@ -11,9 +11,13 @@ const VIEWS = [
 ];
 
 const LOOK_SENS = 0.0055; // radians per pixel of mouse movement
+const TOUCH_TURN = 6;     // radians for a drag across the long side of a phone or tablet screen
 const LOOK_BACK = 4.8;    // how strongly the view glides back after you let go
 
-/** Hold the right mouse button and move the mouse to look around the boat; let go and the view glides back. */
+/**
+ * Hold the right mouse button and move the mouse (or drag a finger on the water on a phone)
+ * to look around the boat; let go and the view glides back.
+ */
 export class MouseLook {
   constructor() {
     this.yaw = 0;    // sideways turn (radians)
@@ -23,33 +27,55 @@ export class MouseLook {
     this.vYaw = 0;
     this.vPitch = 0;
     this.holding = false;
+    this.pointer = null;
+    this.finger = false;
+    this.lx = 0;
+    this.ly = 0;
   }
 
   /** allowed() says whether looking around is possible right now (not paused, typing, ...). */
   attach(el, allowed) {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 2 || e.pointerType === 'touch' || !allowed()) return;
+      if (this.holding || !allowed()) return;
+      const finger = e.pointerType === 'touch' || e.pointerType === 'pen';
+      if (!finger && e.button !== 2) return;
       e.preventDefault();
+      this.finger = finger;
+      this.lx = e.clientX;
+      this.ly = e.clientY;
       this.hold(true);
+      this.pointer = e.pointerId;
       try { el.setPointerCapture(e.pointerId); } catch { /* older browsers */ }
     });
     el.addEventListener('pointermove', (e) => {
-      if (!this.holding) return;
-      if (!(e.buttons & 2) || !allowed()) { this.hold(false); return; }
-      this.tYaw -= e.movementX * LOOK_SENS;
-      this.tPitch = clamp(this.tPitch + e.movementY * LOOK_SENS, -0.3, 1.15);
+      if (!this.holding || e.pointerId !== this.pointer) return;
+      if ((!this.finger && !(e.buttons & 2)) || !allowed()) { this.hold(false); return; }
+      let dx = e.movementX * LOOK_SENS, dy = e.movementY * LOOK_SENS;
+      if (this.finger) {
+        const k = TOUCH_TURN / Math.max(window.innerWidth, window.innerHeight, 1);
+        dx = (e.clientX - this.lx) * k;
+        dy = (e.clientY - this.ly) * k;
+        this.lx = e.clientX;
+        this.ly = e.clientY;
+      }
+      this.tYaw -= dx;
+      this.tPitch = clamp(this.tPitch + dy, -0.3, 1.15);
     });
-    el.addEventListener('pointerup', (e) => { if (!(e.buttons & 2)) this.hold(false); });
-    el.addEventListener('pointercancel', () => this.hold(false));
-    el.addEventListener('lostpointercapture', () => this.hold(false));
+    el.addEventListener('pointerup', (e) => {
+      if (e.pointerId === this.pointer && (this.finger || !(e.buttons & 2))) this.hold(false);
+    });
+    const lost = (e) => { if (e.pointerId === this.pointer) this.hold(false); };
+    el.addEventListener('pointercancel', lost);
+    el.addEventListener('lostpointercapture', lost);
     window.addEventListener('blur', () => this.hold(false));
   }
 
   hold(on) {
     if (on === this.holding) return;
     this.holding = on;
-    document.body.classList.toggle('looking', on);
+    if (!on) this.pointer = null;
+    document.body.classList.toggle('looking', on && !this.finger);
     if (on) {
       this.tYaw = this.yaw;
       this.tPitch = this.pitch;

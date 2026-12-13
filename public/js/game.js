@@ -8,7 +8,7 @@ import { BotDriver } from './bots.js';
 import { ChaseCamera, OrbitCamera, MouseLook } from './camera.js';
 import { Spray, Wake } from './effects.js';
 import { Minimap } from './minimap.js';
-import { input, pollInput, consume, clearPressed } from './input.js';
+import { input, pollInput, consume, clearPressed, touchFeedback } from './input.js';
 import { waterHeight, WAVE_PERIOD } from './water.js';
 import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash } from './catalog.js';
 import { clamp, lerp, fmtTime, fmtMoney, ordinal, mulberry32, el } from './util.js';
@@ -254,8 +254,8 @@ export class Game {
     this.updateHud(true);
   }
 
-  showHud() { this.hudOn = true; this.hudEl.classList.remove('hidden'); }
-  hideHud() { this.hudOn = false; this.hudEl.classList.add('hidden'); }
+  showHud() { this.hudOn = true; this.hudEl.classList.remove('hidden'); document.body.classList.add('hud-on'); }
+  hideHud() { this.hudOn = false; this.hudEl.classList.add('hidden'); document.body.classList.remove('hud-on'); }
 
   /* ================================================================ solo race */
 
@@ -798,6 +798,7 @@ export class Game {
       this.hud.speed.textContent = Math.round(Math.hypot(B.vel.x, B.vel.z) * 3.6);
       this.hud.nitro.style.width = B.nitro.toFixed(1) + '%';
       this.hud.nitro.classList.toggle('low', B.nitro < 12 && !B.boosting);
+      touchFeedback(B.boosting, B.nitro);
       this.hudTimer -= dt;
       if (this.hudTimer <= 0) { this.hudTimer = 0.12; this.updateHud(); }
       this.mapTimer -= dt;

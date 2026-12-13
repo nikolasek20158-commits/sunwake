@@ -5,7 +5,7 @@ import { Graphics } from './perf.js';
 import { Game } from './game.js';
 import { Net } from './net.js';
 import { Sound } from './audio.js';
-import { setupTouch } from './input.js';
+import { setupTouch, press, resetTouch } from './input.js';
 import { RACE_MAP } from './maps.js';
 import { showScreen, setHidden, toast, seg, icon, MEDAL_COLORS, miniBtn, invitePopup } from './ui.js';
 import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, MAX_ROOM, rewardFor, validUsername } from './catalog.js';
@@ -28,6 +28,7 @@ const app = {
   results: null,
   pauseOpen: false,
   chatOpen: false,
+  restored: [], // accounts the server got back from this device's copies
 };
 
 /* ------------------------------------------------------------------ 3D setup */
@@ -53,7 +54,7 @@ world.load(RACE_MAP);
 const sound = new Sound();
 const net = new Net();
 const game = new Game({ renderer, scene, camera, world, sound, net, app });
-const touchOn = setupTouch($('touch'));
+const touchUI = setupTouch($('touch')); // joysticks on phones and tablets
 game.warmUp();
 
 let last = performance.now(), frames = 0, errors = 0;
@@ -71,11 +72,22 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 
-window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
+// fits the 3D view to the window: resizes, phone rotation, foldables opening or closing
+let fitW = 0, fitH = 0;
+function fit() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (w === fitW && h === fitH) return;
+  fitW = w;
+  fitH = h;
+  gfx.onResize();
+  renderer.setSize(w, h);
   game.applyView();
   game.minimap.resize();
-});
+}
+fit();
+window.addEventListener('resize', () => { fit(); setTimeout(fit, 300); }); // some phones report the new size late
+window.addEventListener('orientationchange', () => setTimeout(fit, 300));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
 window.addEventListener('pointerdown', () => sound.init());
 window.addEventListener('keydown', () => sound.init());
 document.addEventListener('click', (e) => { if (e.target.closest('button')) sound.play('click'); });
@@ -104,6 +116,7 @@ function menuBackdrop(shift = 0.3) {
 
 function hideOverlays() {
   setHidden('touch', true);
+  resetTouch();
   setHidden('chat', true);
 }
 
@@ -189,12 +202,51 @@ function onAuthed(res) {
   app.authed = true;
   app.kicked = false;
   if (res.token) localStorage.setItem(net.offline ? 'sw_token_off' : 'sw_token', res.token);
+  keepSave(res.backup);
   app.profile = res.profile;
   if (res.friends) app.friends = res.friends;
   $('auth-pass').value = '';
   updateTopbar();
   goMenu();
-  toast(`Welcome, ${res.profile.name}!`, 'ok');
+  const back = app.restored.some((n) => n.toLowerCase() === res.profile.name.toLowerCase());
+  app.restored = [];
+  toast(back ? `Welcome back, ${res.profile.name}! Your account came back after the game update.` : `Welcome, ${res.profile.name}!`, 'ok');
+}
+
+/* ------------------------------------------------------------------ account copies on this device */
+
+// The server seals a copy of your account (it can't be read or changed here) and this browser keeps it.
+// If an update wipes the server's save, the game hands the copy back when it connects and your account
+// returns as it was: log in as normal, no new account needed.
+const SAVES_KEY = 'sw_saves';
+const MAX_SAVES = 8;
+
+function readSaves() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SAVES_KEY) || '{}');
+    return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+function keepSave(s) {
+  if (net.offline || !s || typeof s.b !== 'string' || typeof s.key !== 'string' || typeof s.at !== 'number') return;
+  const all = readSaves();
+  if (all[s.key] && all[s.key].at > s.at) return; // an older copy that arrived late
+  all[s.key] = { b: s.b, at: s.at };
+  for (const k of Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(MAX_SAVES)) delete all[k];
+  try { localStorage.setItem(SAVES_KEY, JSON.stringify(all)); } catch { /* storage full or blocked */ }
+}
+
+async function handBackSaves() {
+  if (net.offline) return;
+  const saves = Object.values(readSaves()).filter((s) => s && typeof s.b === 'string').sort((a, b) => b.at - a.at).map((s) => s.b);
+  if (!saves.length) return;
+  try {
+    const res = await net.request('restore', { saves: saves.slice(0, MAX_SAVES) });
+    if (res && Array.isArray(res.restored)) app.restored.push(...res.restored);
+  } catch { /* an older server, or not reachable: carry on as normal */ }
 }
 
 async function tryResume() {
@@ -205,6 +257,7 @@ async function tryResume() {
     const res = await net.request('resume', { token: tok });
     if (!app.authed) { onAuthed(res); return; }
     // reconnected after the connection dropped
+    keepSave(res.backup);
     app.profile = res.profile;
     if (res.friends) app.friends = res.friends;
     updateTopbar();
@@ -240,12 +293,14 @@ async function tryResume() {
 /* ------------------------------------------------------------------ server events */
 
 let everConnected = false;
-net.on('open', () => {
+net.on('open', async () => {
   everConnected = true;
   setConn(true);
   setHidden('auth-offline', true);
+  await handBackSaves(); // first, so an account the server lost after an update is back before logging in
   tryResume();
 });
+net.on('backup', (m) => keepSave(m));
 net.on('down', () => {
   if (net.offline) return;
   setConn(false);
@@ -314,6 +369,7 @@ function renderMenu() {
   setHidden('menu-badge', n === 0);
   $('btn-sound').textContent = 'SOUND: ' + (sound.enabled ? 'ON' : 'OFF');
   setHidden('offline-tag', !net.offline);
+  for (const e of document.querySelectorAll('.adm-only')) setHidden(e, !(p.admin && !net.offline));
 }
 
 for (const b of document.querySelectorAll('#menu-nav button')) {
@@ -344,10 +400,48 @@ for (const id of ['btn-gfx', 'pz-gfx']) {
   });
 }
 renderGfx();
+$('btn-admin').addEventListener('click', () => toggleAdmin(true));
+
+/* full screen (phones and tablets that allow it; iPhones use "Add to Home Screen" instead) */
+const docEl = document.documentElement;
+const canFull = !!(docEl.requestFullscreen || docEl.webkitRequestFullscreen) && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function renderFull() {
+  const t = isFull() ? 'EXIT FULL SCREEN' : 'FULL SCREEN';
+  for (const e of document.querySelectorAll('.fs-only')) {
+    setHidden(e, !canFull);
+    if (e.tagName === 'BUTTON') e.textContent = t;
+  }
+}
+async function toggleFull() {
+  try {
+    if (isFull()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else await (docEl.requestFullscreen || docEl.webkitRequestFullscreen).call(docEl, { navigationUI: 'hide' });
+  } catch {
+    toast('Full screen is not available in this browser', 'err');
+  }
+  renderFull();
+}
+for (const id of ['btn-full', 'pz-full']) $(id).addEventListener('click', toggleFull);
+document.addEventListener('fullscreenchange', renderFull);
+document.addEventListener('webkitfullscreenchange', renderFull);
+renderFull();
+
+/* on-screen buttons while playing on a phone or tablet */
+for (const b of document.querySelectorAll('#touch [data-act]')) {
+  b.addEventListener('click', () => {
+    const a = b.dataset.act;
+    if (a === 'pause') app.onEscape();
+    else if (a === 'camera') press('KeyC');
+    else if (a === 'reset') press('KeyR');
+    else if (a === 'chat') app.onChatKey(); // straight from the tap, so the phone keyboard opens
+  });
+}
+
 $('btn-logout').addEventListener('click', async () => {
   const key = net.offline ? 'sw_token_off' : 'sw_token';
   await leaveRoom();
-  try { await net.request('logout', { token: localStorage.getItem(key) }); } catch { /* ignore */ }
+  try { keepSave((await net.request('logout', { token: localStorage.getItem(key) })).backup); } catch { /* ignore */ }
   localStorage.removeItem(key);
   app.authed = false;
   app.profile = null;
@@ -410,13 +504,20 @@ async function startSoloRace(settings) {
   game.startSoloRace({ difficulty: settings.difficulty, laps: settings.laps, profile: app.profile });
 }
 
+let sidewaysTip = false;
 function enterPlayUI() {
   closePause();
   app.screen = 'play';
   showScreen(null);
   setHidden('topbar', true);
-  setHidden('touch', !touchOn);
+  resetTouch();
+  setHidden('touch', false); // shown only in touch mode (see style.css)
   updateChatVisibility();
+  const w = window.innerWidth, h = window.innerHeight;
+  if (touchUI.on && !sidewaysTip && h > w * 1.2 && w < 600) {
+    sidewaysTip = true;
+    toast('Tip: turn your phone sideways for a wider view');
+  }
 }
 
 async function onSoloFinish(r) {
@@ -600,7 +701,7 @@ function goFriends() {
   $('fr-me').textContent = app.profile.name;
   $('fr-error').textContent = '';
   renderFriends();
-  if (!net.offline && !touchOn) setTimeout(() => $('fr-input').focus(), 60);
+  if (!net.offline && !touchUI.on) setTimeout(() => $('fr-input').focus(), 60);
 }
 
 function refreshFriendsUI() {
@@ -771,6 +872,7 @@ function goLobby() {
   showScreen('lobby');
   setHidden('topbar', false);
   setHidden('touch', true);
+  resetTouch();
   renderLobby();
   updateChatVisibility();
 }
@@ -890,6 +992,7 @@ $('pz-quit').addEventListener('click', async () => {
 function updateChatVisibility() {
   const show = !!app.room && !net.offline && (app.screen === 'play' || app.screen === 'lobby') && app.room.members.length > 1;
   setHidden('chat', !show);
+  setHidden('t-chat', !(show && app.screen === 'play'));
   if (!show && app.chatOpen) closeChat();
 }
 

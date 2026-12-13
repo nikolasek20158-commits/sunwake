@@ -45,10 +45,12 @@ async function cloudCall(cmd) {
 }
 
 function useDb(raw) {
-  return raw && typeof raw === 'object' ? { users: raw.users || {}, laps: raw.laps || {} } : { users: {}, laps: {} };
+  return raw && typeof raw === 'object'
+    ? { users: raw.users || {}, laps: raw.laps || {}, meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {} }
+    : { users: {}, laps: {}, meta: {} };
 }
 
-let db = { users: {}, laps: {} };
+let db = useDb(null);
 try {
   db = useDb(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
 } catch (e) {
@@ -122,16 +124,160 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  for (const c of online.values()) sendBackup(c); // players keep a fresh copy of their account
   if (saveTimer) clearTimeout(saveTimer);
   writeNow();
   if (cloudOn) {
     if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
     try { await cloudBusy; if (cloudDirty) await cloudFlush(); } catch { /* logged above */ }
   }
+  await new Promise((r) => setTimeout(r, 300)); // let the last messages go out
   process.exit(0);
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+/* ------------------------------------------------------------------ account copies on players' devices */
+
+// Hosts like Render's free plan wipe data/db.json on every update, restart or sleep. So every player's browser
+// keeps a sealed copy of their own account (encrypted and signed with AES-256-GCM: it can't be read or edited).
+// When the game connects after an update it hands the copy back, and the account returns exactly as it was.
+// (The online save in the README does the same for every device at once.)
+const BACKUP_V = 1;
+const backupKeys = (() => {
+  const secrets = [];
+  if (process.env.SAVE_SECRET) secrets.push('env:' + process.env.SAVE_SECRET);
+  if (process.env.RENDER_SERVICE_ID) secrets.push('render:' + process.env.RENDER_SERVICE_ID); // the same for every deploy
+  if (typeof db.meta.secret !== 'string' || db.meta.secret.length < 32) {
+    db.meta.secret = crypto.randomBytes(32).toString('hex');
+    save();
+  }
+  secrets.push('save:' + db.meta.secret);
+  return secrets.map((x) => crypto.createHash('sha256').update('sunwake-backup|' + x).digest());
+})();
+
+/** The parts of an account that go into its copy. */
+function backupBody(key) {
+  const u = db.users[key];
+  const lap = (db.laps.coral || []).find((e) => e.name === u.name);
+  return {
+    v: BACKUP_V, key,
+    user: {
+      name: u.name, salt: u.salt, hash: u.hash, tokens: u.tokens, money: u.money, boats: u.boats, boat: u.boat,
+      paints: u.paints, friends: u.friends, inReq: u.inReq, outReq: u.outReq, stats: u.stats, number: u.number, created: u.created,
+    },
+    lap: lap ? { time: lap.time, boat: lap.boat } : null,
+  };
+}
+const fingerprint = (body) => crypto.createHash('sha1').update(JSON.stringify(body)).digest('base64');
+
+function sealBackup(body) {
+  const at = Date.now();
+  const iv = crypto.randomBytes(12);
+  const ci = crypto.createCipheriv('aes-256-gcm', backupKeys[0], iv);
+  const enc = Buffer.concat([ci.update(JSON.stringify({ ...body, at }), 'utf8'), ci.final()]);
+  return { key: body.key, at, b: 'SW1.' + Buffer.concat([iv, ci.getAuthTag(), enc]).toString('base64url') };
+}
+
+function openBackup(str) {
+  if (typeof str !== 'string' || str.length > 16000 || !str.startsWith('SW1.')) return null;
+  const raw = Buffer.from(str.slice(4), 'base64url');
+  if (raw.length < 29) return null;
+  for (const k of backupKeys) {
+    try {
+      const de = crypto.createDecipheriv('aes-256-gcm', k, raw.subarray(0, 12));
+      de.setAuthTag(raw.subarray(12, 28));
+      const out = JSON.parse(Buffer.concat([de.update(raw.subarray(28)), de.final()]).toString('utf8'));
+      return out && out.v === BACKUP_V && out.user && typeof out.user === 'object' ? out : null;
+    } catch { /* sealed with another key */ }
+  }
+  return null;
+}
+
+/** Sends a player a fresh copy of their account when it changed since the last one. */
+function sendBackup(c) {
+  if (!c.key || !db.users[c.key]) return;
+  const body = backupBody(c.key);
+  const fp = fingerprint(body);
+  if (fp === c.backupFp) return;
+  c.backupFp = fp;
+  c.send({ t: 'backup', ...sealBackup(body) });
+}
+setInterval(() => { for (const c of online.values()) sendBackup(c); }, 5000).unref();
+
+const HEX = /^[0-9a-f]+$/;
+const restoredFrom = new Map(); // user key -> { at, fp } for accounts brought back from a copy since this server started
+
+/** Rebuilds an account from a copy, keeping only values this version of the game understands. */
+function cleanUser(B) {
+  if (!validUsername(B.name) || typeof B.salt !== 'string' || !HEX.test(B.salt) || typeof B.hash !== 'string' || !/^[0-9a-f]{64}$/.test(B.hash)) return null;
+  if (typeof B.created !== 'number' || !isFinite(B.created) || B.created <= 0) return null;
+  const n = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : 0);
+  const keys = (a, max) => (Array.isArray(a) ? [...new Set(a.filter((k) => validUsername(k)).map((k) => k.toLowerCase()))].slice(0, max) : []);
+  const boats = Array.isArray(B.boats) ? [...new Set(B.boats.filter((id) => typeof id === 'string' && BOAT_BY_ID[id]))] : [];
+  if (!boats.includes('skipper')) boats.unshift('skipper');
+  const paints = {};
+  if (B.paints && typeof B.paints === 'object') {
+    for (const [id, col] of Object.entries(B.paints)) if (boats.includes(id) && Number.isInteger(col) && col >= -1 && col < PAINTS.length) paints[id] = col;
+  }
+  const st = B.stats && typeof B.stats === 'object' ? B.stats : {};
+  return {
+    name: B.name, salt: B.salt, hash: B.hash,
+    tokens: Array.isArray(B.tokens) ? B.tokens.filter((t) => typeof t === 'string' && t.length === 48 && HEX.test(t)).slice(-6) : [],
+    money: n(B.money), boats, boat: boats.includes(B.boat) ? B.boat : 'skipper', paints,
+    friends: keys(B.friends, 300), inReq: keys(B.inReq, 60), outReq: keys(B.outReq, 60),
+    stats: { races: n(st.races), wins: n(st.wins), podiums: n(st.podiums), coins: n(st.coins), earned: n(st.earned) },
+    number: Number.isInteger(B.number) && B.number >= 1 && B.number <= 99 ? B.number : 1,
+    created: B.created,
+  };
+}
+
+/** Someone made an account with this name after an update wiped it, and the original owner is back. */
+function evict(key, cur) {
+  for (const t of cur.tokens || []) tokenIndex.delete(t);
+  if (db.laps.coral) db.laps.coral = db.laps.coral.filter((e) => e.name.toLowerCase() !== key);
+  const c = online.get(key);
+  if (c) {
+    c.send({ t: 'kicked', reason: `The name ${cur.name} belongs to a player from before the last update, and they are back. Please make a new account with another name.` });
+    leaveRoom(c);
+    online.delete(key);
+    c.key = null;
+    c.close();
+  }
+}
+
+/** Brings an account back from a copy if the server lost it. Returns the name, or null when nothing changed. */
+function restoreAccount(b) {
+  const key = b.key;
+  if (typeof key !== 'string' || typeof b.user.name !== 'string' || b.user.name.toLowerCase() !== key) return null;
+  const u = cleanUser(b.user);
+  if (!u) return null;
+  const cur = db.users[key];
+  if (cur) {
+    if (cur.created === u.created) {
+      // the same account is already here: only a newer copy may replace one that was itself just restored and not played since
+      const r = restoredFrom.get(key);
+      if (!r || !(b.at > r.at) || r.fp !== fingerprint(backupBody(key))) return null;
+      for (const t of cur.tokens || []) tokenIndex.delete(t);
+    } else if (u.created < cur.created) evict(key, cur);
+    else return null; // the account on the server is the older one: it stays
+  }
+  db.users[key] = u;
+  for (const t of u.tokens) tokenIndex.set(t, key);
+  if (b.lap && typeof b.lap.time === 'number' && isFinite(b.lap.time) && b.lap.time >= MIN_LAP_SECONDS && b.lap.time <= 900) {
+    const list = (db.laps.coral ||= []);
+    const ex = list.find((e) => e.name === u.name);
+    const boat = BOAT_BY_ID[b.lap.boat] ? b.lap.boat : u.boat;
+    if (!ex) list.push({ name: u.name, time: b.lap.time, boat });
+    else if (b.lap.time < ex.time) { ex.time = b.lap.time; ex.boat = boat; }
+    list.sort((x, y) => x.time - y.time);
+    if (list.length > 25) list.length = 25;
+  }
+  restoredFrom.set(key, { at: b.at, fp: fingerprint(backupBody(key)) });
+  if (online.get(key)) pushProfile(key);
+  for (const k of new Set([...u.friends, ...u.inReq, ...u.outReq, key])) pushFriends(k);
+  return u.name;
+}
 
 /* ------------------------------------------------------------------ users */
 
@@ -298,11 +444,16 @@ class Conn {
 
 /* ------------------------------------------------------------------ helpers */
 
+// A friendship (or request) only counts when both accounts agree. After an update, accounts come back one by
+// one, so a list can name a player who isn't back yet, or someone new who took that name.
+const isFriend = (a, b) => !!(db.users[a] && db.users[b] && db.users[a].friends.includes(b) && db.users[b].friends.includes(a));
+const hasRequest = (from, to) => !!(db.users[from] && db.users[to] && db.users[from].outReq.includes(to) && db.users[to].inReq.includes(from));
+
 function friendsPayload(key) {
   const u = db.users[key];
   return {
     t: 'friends',
-    friends: u.friends.filter((k) => db.users[k]).map((fk) => {
+    friends: u.friends.filter((k) => isFriend(key, k)).map((fk) => {
       const f = db.users[fk];
       const fc = online.get(fk);
       const r = fc && fc.room;
@@ -314,8 +465,8 @@ function friendsPayload(key) {
         boat: f.boat,
       };
     }),
-    incoming: u.inReq.map((k) => db.users[k] && db.users[k].name).filter(Boolean),
-    outgoing: u.outReq.map((k) => db.users[k] && db.users[k].name).filter(Boolean),
+    incoming: u.inReq.filter((k) => hasRequest(k, key)).map((k) => db.users[k].name),
+    outgoing: u.outReq.filter((k) => hasRequest(key, k)).map((k) => db.users[k].name),
   };
 }
 const pushFriends = (key) => { const c = online.get(key); if (c) c.send(friendsPayload(key)); };
@@ -338,7 +489,9 @@ function attach(c, key) {
   c.status = 'menu';
   online.set(key, c);
   notifyFriendsOf(key);
-  return { profile: profileOf(db.users[key]), friends: friendsPayload(key), time: Date.now() };
+  const body = backupBody(key);
+  c.backupFp = fingerprint(body);
+  return { profile: profileOf(db.users[key]), friends: friendsPayload(key), time: Date.now(), backup: sealBackup(body) };
 }
 
 function makeFriends(a, b) {
@@ -492,7 +645,7 @@ function finishRace(r) {
 
 /* ------------------------------------------------------------------ message handlers */
 
-const PUBLIC_HANDLERS = new Set(['register', 'login', 'resume', 'ping']);
+const PUBLIC_HANDLERS = new Set(['register', 'login', 'resume', 'ping', 'restore']);
 const me = (c) => db.users[c.key];
 const num = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
 
@@ -533,6 +686,23 @@ const handlers = {
     return { token, ...attach(c, key) };
   },
 
+  /** The game hands back the account copies kept on this device; accounts the server lost come back. */
+  restore(c, { saves }) {
+    if (!Array.isArray(saves) || !saves.length) return { restored: [] };
+    authThrottle(c);
+    const restored = [];
+    for (const str of saves.slice(0, 8)) {
+      const b = openBackup(str);
+      const name = b && restoreAccount(b);
+      if (name) restored.push(name);
+    }
+    if (restored.length) {
+      save();
+      console.log(`  Restored from players' copies: ${restored.join(', ')}`);
+    }
+    return { restored };
+  },
+
   resume(c, { token }) {
     const key = typeof token === 'string' ? tokenIndex.get(token) : null;
     if (!key || !db.users[key]) fail('Session expired, please log in');
@@ -547,11 +717,12 @@ const handlers = {
       save();
     }
     const key = c.key;
+    const backup = sealBackup(backupBody(key)); // the device's copy, without the session that just ended
     leaveRoom(c);
     online.delete(key);
     c.key = null;
     notifyFriendsOf(key);
-    return {};
+    return { backup };
   },
 
   /* ---------- garage */
@@ -646,9 +817,16 @@ const handlers = {
     const t = db.users[tk];
     if (!t) fail(`No player is called "${String(name).trim().slice(0, 20)}"`);
     if (tk === c.key) fail('That is you! 😄');
-    if (u.friends.includes(tk)) fail(`You are already friends with ${t.name}`);
-    if (u.inReq.includes(tk)) { makeFriends(c.key, tk); return { accepted: true, name: t.name }; }
-    if (u.outReq.includes(tk)) fail(`You already sent ${t.name} a request`);
+    if (isFriend(c.key, tk)) fail(`You are already friends with ${t.name}`);
+    if (hasRequest(tk, c.key)) { makeFriends(c.key, tk); return { accepted: true, name: t.name }; }
+    if (hasRequest(c.key, tk)) fail(`You already sent ${t.name} a request`);
+    // forget one-sided leftovers (from accounts that came back after an update) before asking again
+    u.friends = u.friends.filter((x) => x !== tk);
+    u.inReq = u.inReq.filter((x) => x !== tk);
+    u.outReq = u.outReq.filter((x) => x !== tk);
+    t.friends = t.friends.filter((x) => x !== c.key);
+    t.inReq = t.inReq.filter((x) => x !== c.key);
+    t.outReq = t.outReq.filter((x) => x !== c.key);
     if (t.inReq.length >= 60) fail(`${t.name} has too many requests`);
     u.outReq.push(tk);
     t.inReq.push(c.key);
@@ -661,7 +839,11 @@ const handlers = {
   friendRespond(c, { name, accept }) {
     const u = me(c);
     const tk = keyOf(name);
-    if (!u.inReq.includes(tk)) fail('No request from that player');
+    if (!hasRequest(tk, c.key)) {
+      u.inReq = u.inReq.filter((x) => x !== tk);
+      pushFriends(c.key);
+      fail('That request is no longer there');
+    }
     if (accept) { makeFriends(c.key, tk); return {}; }
     u.inReq = u.inReq.filter((x) => x !== tk);
     if (db.users[tk]) db.users[tk].outReq = db.users[tk].outReq.filter((x) => x !== c.key);
@@ -707,7 +889,7 @@ const handlers = {
     const u = me(c);
     if (mode !== 'free' && mode !== 'race') fail('Unknown mode');
     const tk = keyOf(name);
-    if (!u.friends.includes(tk)) fail('You can only invite friends');
+    if (!isFriend(c.key, tk)) fail('You can only invite friends');
     const tc = online.get(tk);
     if (!tc) fail(`${db.users[tk] ? db.users[tk].name : name} is offline`);
     let r = c.room;
@@ -738,7 +920,7 @@ const handlers = {
   joinFriend(c, { name }) {
     const u = me(c);
     const tk = keyOf(name);
-    if (!u.friends.includes(tk)) fail('You can only join friends');
+    if (!isFriend(c.key, tk)) fail('You can only join friends');
     const tc = online.get(tk);
     const r = tc && tc.room;
     if (!r) fail('Your friend is not riding right now');
