@@ -296,6 +296,107 @@ function gaugeTex() {
   });
 }
 
+/* ---------- extra textures for the detailed boats (GRAPHICS: AUTO and HIGH) */
+
+// metallic flakes under the clear coat (a normal map of tiny tilted flakes)
+function flakeTex() {
+  const t = canvasTex('flake', 256, 256, (ctx, w, h) => {
+    const img = ctx.createImageData(w, h);
+    const rnd = mulberry32(21);
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        const nx = 128 + (rnd() - 0.5) * 200, ny = 128 + (rnd() - 0.5) * 200;
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          const i = ((y + dy) * w + x + dx) * 4;
+          img.data[i] = nx; img.data[i + 1] = ny; img.data[i + 2] = 255; img.data[i + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, { linear: true, repeat: true });
+  t.repeat.set(9, 9);
+  return t;
+}
+
+// perforated metal for vents and air intakes
+function grilleTex() {
+  return canvasTex('grille', 64, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#7a838f';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#040608';
+    for (let y = 0; y < h; y += 8) {
+      for (let x = 0; x < w; x += 8) {
+        ctx.beginPath(); ctx.arc(x + 4, y + 4, 2.8, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }, { repeat: true });
+}
+
+// teak planks with black caulking
+function teakTex() {
+  return canvasTex('teak', 256, 256, (ctx, w, h) => {
+    const rnd = mulberry32(5);
+    const n = 8, pw = w / n;
+    for (let i = 0; i < n; i++) {
+      const b = 0.86 + rnd() * 0.24;
+      const c = (r, g, bl) => `rgb(${Math.round(r * b)},${Math.round(g * b)},${Math.round(bl * b)})`;
+      const gr = ctx.createLinearGradient(i * pw, 0, (i + 1) * pw, 0);
+      gr.addColorStop(0, c(146, 94, 54)); gr.addColorStop(0.5, c(178, 120, 72)); gr.addColorStop(1, c(142, 92, 52));
+      ctx.fillStyle = gr;
+      ctx.fillRect(i * pw, 0, pw, h);
+      ctx.strokeStyle = 'rgba(72,40,18,0.28)';
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 5; k++) {
+        const x = i * pw + 4 + rnd() * (pw - 8);
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.bezierCurveTo(x + 3, h * 0.3, x - 3, h * 0.65, x + 1, h); ctx.stroke();
+      }
+      ctx.fillStyle = '#16110a';
+      ctx.fillRect(i * pw, 0, 3, h);
+    }
+    speckle(ctx, w, h, 10, 9);
+  }, { repeat: true });
+}
+
+// the boat's name, sized to fit (white, tinted by the material colour)
+function nameTex(text) {
+  return canvasTex('name' + text, 512, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#ffffff';
+    let size = 78;
+    const font = (s) => `400 ${s}px Anton, Impact, "Arial Narrow", sans-serif`;
+    ctx.font = font(size);
+    const tw = ctx.measureText(text).width;
+    if (tw > w - 20) { size = Math.floor((size * (w - 20)) / tw); ctx.font = font(size); }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, w / 2, h / 2 + 3);
+  }, { font: true });
+}
+
+// holographic head-up display for the AURORA X cockpit
+function hudTex() {
+  return canvasTex('hud', 256, 96, (ctx, w, h) => {
+    ctx.strokeStyle = 'rgba(140,255,250,1)';
+    ctx.fillStyle = 'rgba(140,255,250,1)';
+    ctx.lineWidth = 3;
+    for (const [x, y, sx, sy] of [[6, 6, 1, 1], [w - 6, 6, -1, 1], [6, h - 6, 1, -1], [w - 6, h - 6, -1, -1]]) {
+      ctx.beginPath(); ctx.moveTo(x + sx * 22, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * 16); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(34, h / 2); ctx.lineTo(96, h / 2); ctx.moveTo(160, h / 2); ctx.lineTo(222, h / 2); ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(w / 2, h / 2 + 4, 28, Math.PI * 0.85, Math.PI * 2.15); ctx.stroke();
+    ctx.font = '700 20px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('AX', w / 2, h / 2 + 11);
+    ctx.font = '700 13px Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SPD', 14, 26);
+    ctx.fillText('N2O', 14, h - 16);
+    ctx.fillRect(48, h - 26, 40, 9);
+    ctx.textAlign = 'right';
+    ctx.fillText('LAP', w - 14, 26);
+  });
+}
+
 function radialTex(key, stops) {
   return canvasTex(key, 128, 128, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
@@ -323,13 +424,23 @@ const aoMat = () => shared('ao', () => new THREE.MeshBasicMaterial({
   polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
 }));
 const lampMat = (color) => shared('lamp' + color, () => new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+const knobMat = () => shared('knob', () => new THREE.MeshStandardMaterial({ color: '#d8261c', roughness: 0.3 }));
 const haloMat = (color) => shared('halo' + color, () => new THREE.SpriteMaterial({
   map: haloTex(), color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
 }));
 
 /* ---------- materials (one set per boat so each boat can have its own paint) */
 
-function boatMaterials(colors, paintHex) {
+// paint finishes for the detailed boats: metallic flake, or pearl that shifts colour at a glance
+const PAINT_FINISH = {
+  metal: { metalness: 0.45, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.03, normalScale: new THREE.Vector2(0.17, 0.17) },
+  pearl: {
+    metalness: 0.2, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, normalScale: new THREE.Vector2(0.18, 0.18),
+    iridescence: 0.6, iridescenceIOR: 1.45, iridescenceThicknessRange: [260, 640],
+  },
+};
+
+function boatMaterials(colors, paintHex, hi = false, finish = null) {
   const env = boatEnv;
   const gloss = (color, o = {}) => new THREE.MeshPhysicalMaterial({
     color, roughness: 0.3, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05,
@@ -337,8 +448,22 @@ function boatMaterials(colors, paintHex) {
   });
   const std = (o) => new THREE.MeshStandardMaterial({ envMap: env, side: DS, ...o });
   const deck = (color) => std({ color, roughness: 0.88, map: nonSkidTex(), bumpMap: nonSkidTex(true), bumpScale: 1.4 });
+  const paint = hi && PAINT_FINISH[finish] ? { ...PAINT_FINISH[finish], normalMap: flakeTex() } : {};
+  const extra = hi ? {
+    grille: std({ color: '#ffffff', map: grilleTex(), roughness: 0.45, metalness: 0.7 }),
+    teak: std({ color: '#ffffff', map: teakTex(), roughness: 0.75 }),
+    hud: new THREE.MeshBasicMaterial({
+      map: hudTex(), color: '#7ffcff', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending,
+      depthWrite: false, toneMapped: false, side: DS,
+    }),
+    brake: new THREE.MeshBasicMaterial({ color: '#ff2214', toneMapped: false }),
+    brakeHalo: new THREE.SpriteMaterial({
+      map: haloTex(), color: '#ff3020', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.15,
+    }),
+  } : {};
   return {
-    main: gloss(paintHex || colors.main),
+    ...extra,
+    main: gloss(paintHex || colors.main, paint),
     accent: gloss(colors.accent),
     stripe: gloss(colors.accent, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
     trim: gloss(colors.trim, { roughness: 0.38, clearcoat: 0.8, clearcoatRoughness: 0.1 }),
@@ -764,6 +889,160 @@ function jetNozzle(m, r, len, fx, shellMat = m.carbon) {
   return g;
 }
 
+/* ---------- detail parts (only on GRAPHICS: AUTO and HIGH, hidden when the boat is far away) */
+
+function detailGroup(g) {
+  const d = new THREE.Group();
+  d.userData.detail = true;
+  g.add(d);
+  return d;
+}
+
+// deck cleat: a chrome horn on two feet, horn along X (turn it with ry)
+function cleat(g, m, x, y, z, ry = 0, s = 1) {
+  const c = new THREE.Group();
+  c.add(part(new THREE.CapsuleGeometry(0.017 * s, 0.16 * s, 3, 8), m.metal, 0, 0.045 * s, 0, 0, 0, Math.PI / 2));
+  for (const sx of [-0.045, 0.045]) c.add(part(new THREE.CylinderGeometry(0.015 * s, 0.022 * s, 0.05 * s, 8), m.metal, sx * s, 0.022 * s, 0));
+  c.position.set(x, y, z);
+  c.rotation.y = ry;
+  g.add(c);
+}
+
+// bucket seat for the driver, facing forward (-Z), standing on y = 0
+function bucketSeat(m, w = 0.44, h = 0.24, d = 0.42) {
+  const s = new THREE.Group();
+  s.add(part(rbox(w * 0.92, 0.05, d * 0.9, 0.02), m.dark, 0, 0.012, 0.01));
+  s.add(part(rbox(w, 0.09, d, 0.04), m.seat, 0, 0.07, 0));
+  for (const sx of [-1, 1]) s.add(part(rbox(0.07, 0.11, d * 0.86, 0.03), m.seat, sx * (w / 2 - 0.03), 0.12, -0.01));
+  const back = new THREE.Group();
+  back.position.set(0, 0.09, d * 0.44);
+  back.rotation.x = 0.2;
+  back.add(part(rbox(w, h, 0.09, 0.04), m.seat, 0, h / 2, 0));
+  for (const sx of [-1, 1]) back.add(part(rbox(0.07, h * 0.8, 0.15, 0.03), m.seat, sx * (w / 2 - 0.03), h * 0.45, -0.05));
+  back.add(part(rbox(w * 0.9, h * 0.9, 0.04, 0.015), m.dark, 0, h * 0.48, 0.055));
+  s.add(back);
+  return s;
+}
+
+// dashboard with lit dials facing the driver (+Z)
+function dashboard(m, w, h = 0.14, d = 0.2, dials = 1) {
+  const g = new THREE.Group();
+  g.add(part(rbox(w, h, d, 0.04), m.dark));
+  g.add(part(rbox(w * 0.96, 0.025, 0.09, 0.01), m.dark, 0, h / 2 + 0.01, d / 2 - 0.02, 0.25));
+  const pw = Math.min(0.26, (w * 0.86) / dials, h * 1.7);
+  for (let i = 0; i < dials; i++) {
+    const x = (i - (dials - 1) / 2) * (pw + 0.03);
+    g.add(part(new THREE.PlaneGeometry(pw, pw / 2), m.gauge, x, 0.005, d / 2 + 0.004, -0.3));
+  }
+  return g;
+}
+
+// throttle levers with red knobs (lean forward)
+function throttles(m, n = 2) {
+  const g = new THREE.Group();
+  g.add(part(rbox(0.07 + n * 0.045, 0.05, 0.12, 0.02), m.dark, 0, 0.025, 0));
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * 0.045;
+    g.add(part(tubeGeo([[x, 0.03, 0], [x, 0.11, -0.04], [x, 0.15, -0.08]], 0.008, 5, false, 3), m.brushed));
+    g.add(part(new THREE.SphereGeometry(0.018, 10, 8), knobMat(), x, 0.152, -0.082));
+  }
+  return g;
+}
+
+// round port light in a chrome ring, set into the hull side (t: 0 = lower edge of the band, 1 = gunwale)
+function porthole(g, secs, m, sd, z, t, r = 0.065) {
+  const s = secAt(secs, z);
+  const y = lerp(s.ym, s.yd, t);
+  const [nx, nz] = planNormal(secs, sd, z);
+  const x = sd * surfX(s, y);
+  const p = new THREE.Group();
+  p.position.set(x + nx * 0.004, y, z + nz * 0.004);
+  p.rotation.y = Math.atan2(nx, nz);
+  p.add(part(new THREE.CircleGeometry(r, 18), m.window, 0, 0, 0.003));
+  p.add(part(new THREE.TorusGeometry(r, r * 0.17, 5, 18), m.metal, 0, 0, 0.004));
+  g.add(p);
+}
+
+// chrome swim ladder hanging down from (x, y, z), rungs across X
+function ladder(g, m, x, y, z, h = 0.7, w = 0.3, rungs = 3) {
+  for (const sx of [-1, 1]) {
+    g.add(part(tubeGeo([[x + sx * w / 2, y, z - 0.12], [x + sx * w / 2, y + 0.06, z + 0.02], [x + sx * w / 2, y - 0.05, z + 0.08], [x + sx * w / 2, y - h, z + 0.1]], 0.014, 6, false, 4), m.metal));
+  }
+  for (let i = 0; i < rungs; i++) {
+    const ry = y - 0.15 - (i * (h - 0.25)) / Math.max(1, rungs - 1);
+    g.add(part(rbox(w, 0.025, 0.06, 0.01), m.brushed, x, ry, z + 0.09));
+  }
+}
+
+// flush deck hatch: tinted acrylic in a chrome frame
+function hatch(g, m, x, y, z, w, d, rx = 0) {
+  const h = new THREE.Group();
+  h.add(part(rbox(w, 0.03, d, 0.012), m.metal));
+  h.add(part(rbox(w - 0.05, 0.034, d - 0.05, 0.01), m.window, 0, 0.003, 0));
+  for (const sx of [-1, 1]) h.add(part(rbox(0.05, 0.03, 0.03, 0.01), m.brushed, sx * w * 0.3, 0.012, d / 2 + 0.01));
+  h.position.set(x, y, z);
+  h.rotation.x = rx;
+  g.add(h);
+}
+
+// whip antenna on a small chrome base
+function antenna(g, m, x, y, z, h = 1.1, lean = 0.12) {
+  g.add(part(new THREE.CylinderGeometry(0.02, 0.028, 0.06, 8), m.brushed, x, y + 0.03, z));
+  g.add(part(tubeGeo([[x, y + 0.05, z], [x, y + h * 0.5, z + lean * 0.4], [x, y + h, z + lean]], 0.006, 4, false, 2), m.dark));
+}
+
+// propeller (one merged mesh) that spins with the throttle; faces +Z
+function propeller(m, fx, r = 0.15, blades = 4, mat = m.brushed) {
+  const proto = new THREE.Group();
+  proto.add(part(new THREE.ConeGeometry(0.045, 0.13, 10), mat, 0, 0, 0.06, Math.PI / 2));
+  proto.add(part(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), mat, 0, 0, -0.03, Math.PI / 2));
+  for (let i = 0; i < blades; i++) {
+    const bl = new THREE.Group();
+    bl.rotation.z = (i / blades) * Math.PI * 2;
+    bl.add(part(rbox(r * 0.7, r, 0.012, 0.005, 1), mat, 0, r * 0.55, 0, 0, 0.62, 0));
+    proto.add(bl);
+  }
+  const prop = bake(proto);
+  prop.userData.keep = true;
+  fx.props.push(prop);
+  return prop;
+}
+
+// extra frame bars over a bubble canopy (alphas: angles from the top centre line)
+function canopyFrames(g, mat, c, rx, ry, rz, alphas, r = 0.016) {
+  for (const a of alphas) {
+    const pts = [];
+    for (let i = 0; i <= 14; i++) {
+      const th = (i / 14) * Math.PI;
+      pts.push([c[0] + rx * 1.012 * Math.sin(a) * Math.sin(th), c[1] + ry * 1.012 * Math.cos(a) * Math.sin(th), c[2] + rz * 1.012 * Math.cos(th)]);
+    }
+    g.add(part(tubeGeo(pts, r, 5, false, 2), mat));
+  }
+}
+
+// dark floor under a canopy so the cockpit reads as a real cockpit
+function cockpitFloor(g, m, x, y, z, rx, rz, mat = m.dark) {
+  const f = part(new THREE.CircleGeometry(1, 28), mat, x, y, z, -Math.PI / 2);
+  f.scale.set(rx, rz, 1);
+  g.add(f);
+}
+
+// red brake light strip (glows brighter when braking) with soft halos
+function brakeLight(g, m, x, y, z, w, halos = [-0.3, 0.3]) {
+  g.add(part(rbox(w, 0.024, 0.02, 0.008), m.brake, x, y, z));
+  for (const hx of halos) {
+    const s = new THREE.Sprite(m.brakeHalo);
+    s.scale.setScalar(0.42);
+    s.position.set(x + hx * w, y, z + 0.04);
+    g.add(s);
+  }
+}
+
+// the boat's name on a flat face; facing +Z unless turned with ry
+function nameplate(g, text, color, x, y, z, w, ry = 0, rx = 0) {
+  g.add(part(new THREE.PlaneGeometry(w, w * (96 / 512)), decalMat(nameTex(text), color), x, y, z, rx, ry, 0));
+}
+
 /* ---------- the six boats */
 
 const BUILDERS = {
@@ -867,8 +1146,10 @@ const BUILDERS = {
   cat(def, m, fx) {
     const g = new THREE.Group();
     const L = def.length;
+    const hulls = [];
     for (const sx of [-1, 1]) {
       const h = hullGeo({ L, W: 0.86, H: def.height, keel: 0.34, bowRise: 0.4, deck: 0.3, sheer: 0.2, nose: 1.3, chine: -0.2, sternBeam: 0.85 });
+      hulls.push({ sx, secs: h.secs });
       const hg = new THREE.Group();
       hg.position.x = sx * 0.98;
       hg.add(new THREE.Mesh(h.geo, [m.bottom, m.accent, m.main, m.main, m.main]));
@@ -893,6 +1174,7 @@ const BUILDERS = {
     g.add(part(tubeGeo([[-1.15, 0.42, -1.85], [0, 0.44, -1.86], [1.15, 0.42, -1.85]], 0.045, 8), m.metal));
     g.add(part(tubeGeo([[0, 0.89, 1.15], [0, 1.2, 1.15]], 0.016, 6), m.metal));
     lamp(g, '#fff4dc', 0, 1.22, 1.15, 0.04, 0.3);
+    if (m.hi) catDetails(g, m, def, hulls);
     return { group: g, jets: [new THREE.Vector3(-0.98, -0.3, L / 2 + 0.25), new THREE.Vector3(0.98, -0.3, L / 2 + 0.25)] };
   },
 
@@ -936,6 +1218,7 @@ const BUILDERS = {
       sideDecal(g, secs, m.num, sd, -1.5, 0.66, 0.41, 0.62);
       sideDecal(g, secs, m.num, sd, 1.4, 0.66, 0.41, 0.62);
     }
+    if (m.hi) offshoreDetails(g, m, fx, def, secs);
     return { group: g, jets: [new THREE.Vector3(-0.45, -0.38, L / 2 + 0.2), new THREE.Vector3(0.45, -0.38, L / 2 + 0.2)] };
   },
 
@@ -950,8 +1233,10 @@ const BUILDERS = {
       sideDecal(g, body.secs, m.num, sd, 0.95, 0.55, 0.34, 0.62);
     }
     // sponsons
+    let spSecs = null;
     for (const sx of [-1, 1]) {
       const sp = hullGeo({ L: 3.4, W: 0.8, H: 0.95, keel: 0.18, bowRise: 0.35, deck: 0.4, sheer: 0.12, nose: 1.3, chine: -0.18, band: 0.4 });
+      spSecs = sp.secs;
       const sg = new THREE.Group();
       sg.position.set(sx * 1.12, -0.05, -1.25);
       sg.add(new THREE.Mesh(sp.geo, [m.bottom, m.accent, m.main, m.main, m.accent]));
@@ -985,6 +1270,7 @@ const BUILDERS = {
     g.add(part(rbox(0.66, 0.42, 0.03, 0.012), m.main, 0, 0.62, 2.71));
     g.add(part(new THREE.PlaneGeometry(0.6, 0.375), m.num, 0, 0.62, 2.73));
     lamp(g, '#fff4dc', 0, 1.18, 2.98, 0.035, 0.28);
+    if (m.hi) hydroDetails(g, m, def, body.secs, spSecs);
     return { group: g, jets: [new THREE.Vector3(-0.78, -0.1, L / 2 + 0.4), new THREE.Vector3(0.78, -0.1, L / 2 + 0.4)], glow: true };
   },
 
@@ -1016,42 +1302,275 @@ const BUILDERS = {
     g.add(cp);
     g.add(part(rbox(2.5, 0.07, 0.6, 0.03), m.accent, 0, 1.05, 2.8));
     lamp(g, '#fff4dc', 0, 1.1, 3.0, 0.035, 0.28);
-    return { group: g, jets: [new THREE.Vector3(-0.62, 0.0, L / 2 + 0.3), new THREE.Vector3(0.62, 0.0, L / 2 + 0.3)], glow: true, neon };
+    if (m.hi) hoverDetails(g, m, def, body.secs, neon);
+    return { group: g, jets: [new THREE.Vector3(-0.62, 0.0, L / 2 + 0.3), new THREE.Vector3(0.62, 0.0, L / 2 + 0.3)], glow: true, neon, waterGlow: m.hi ? '#22e6ff' : null };
   },
 };
+
+/* ---------- extra detail for boats 3 to 6 (same shapes, more of the real thing) */
+
+const seamMat = () => shared('seam', () => new THREE.MeshBasicMaterial({
+  color: '#000000', transparent: true, opacity: 0.32, depthWrite: false, side: DS,
+  polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
+}));
+
+// deck tilt (around X) at z, so flat fittings sit flush on a rising bow
+function deckTilt(secs, z) {
+  const a = deckY(secAt(secs, z - 0.2), 0), b = deckY(secAt(secs, z + 0.2), 0);
+  return Math.atan2(a - b, 0.4);
+}
+
+// REEF RUNNER: helm in the bubble, a cabin with real windows and a door, pulpits, port lights, teak swim platform
+function catDetails(g, m, def, hulls) {
+  const d = detailGroup(g);
+  const L = def.length;
+  for (const { sx, secs } of hulls) {
+    const hd = new THREE.Group();
+    hd.position.x = sx * 0.98;
+    d.add(hd);
+    for (const z of [-0.6, -0.1, 0.4, 0.9]) porthole(hd, secs, m, sx, z, 0.32, 0.056);
+    // bow pulpit on stanchions
+    const xb = (z) => Math.max(0.02, secAt(secs, z).hb - 0.07);
+    const yd = (z) => deckY(secAt(secs, z), 0);
+    const yb = (z) => yd(z) + 0.27;
+    const rail = [];
+    for (const z of [-1.95, -2.3, -2.6]) rail.push([-xb(z), yb(z), z]);
+    rail.push([0, yb(-2.82), -2.82]);
+    for (const z of [-2.6, -2.3, -1.95]) rail.push([xb(z), yb(z), z]);
+    hd.add(part(tubeGeo(rail, 0.015, 6), m.metal));
+    for (const z of [-1.95, -2.4]) {
+      for (const s of [-1, 1]) hd.add(part(tubeGeo([[s * xb(z), yd(z) - 0.02, z], [s * xb(z), yb(z), z]], 0.012, 5), m.metal));
+    }
+    hd.add(part(tubeGeo([[0, yd(-2.82) - 0.02, -2.82], [0, yb(-2.82), -2.82]], 0.012, 5), m.metal));
+    cleat(hd, m, 0, yd(-2.15), -2.15, Math.PI / 2);
+    cleat(hd, m, -sx * 0.16, yd(2.65), 2.65, Math.PI / 2);
+  }
+  // hatch on the bridge deck, teak swim platform with a ladder, the name on the stern
+  hatch(d, m, 0, 0.5, -1.35, 0.55, 0.45);
+  d.add(part(rbox(1.06, 0.05, 0.42, 0.02), m.teak, 0, 0.2, 2.5));
+  for (const sx of [-0.45, 0.45]) d.add(part(rbox(0.04, 0.08, 0.22, 0.01), m.brushed, sx, 0.24, 2.36));
+  ladder(d, m, 0, 0.225, 2.68, 0.62, 0.3, 3);
+  nameplate(d, def.name, def.colors.accent, 0, 0.36, 2.302, 0.7);
+  for (const sx of [-0.8, 0.8]) brakeLight(d, m, sx, 0.36, 2.303, 0.2, [0]);
+  // cabin: framed side windows, front windows, a door, grab rails
+  for (const sd of [-1, 1]) {
+    d.add(part(rbox(0.012, 0.14, 1.24, 0.006), m.metal, sd * 0.548, 0.69, 0.4));
+    d.add(part(tubeGeo([[sd * 0.6, 0.8, -0.3], [sd * 0.6, 0.8, 1.1]], 0.013, 6, false, 2), m.metal));
+    for (const z of [-0.25, 0.4, 1.05]) d.add(part(tubeGeo([[sd * 0.54, 0.8, z], [sd * 0.6, 0.8, z]], 0.011, 5), m.metal));
+    d.add(part(rbox(0.33, 0.13, 0.01, 0.006), m.metal, sd * 0.2, 0.7, -0.601));
+    d.add(part(rbox(0.3, 0.1, 0.016, 0.006), m.window, sd * 0.2, 0.7, -0.604));
+  }
+  d.add(part(rbox(0.4, 0.2, 0.01, 0.01), m.metal, 0, 0.68, 1.302));
+  d.add(part(rbox(0.32, 0.14, 0.016, 0.01), m.window, 0, 0.68, 1.305));
+  d.add(part(new THREE.CapsuleGeometry(0.012, 0.05, 3, 6), m.metal, 0.13, 0.66, 1.322));
+  // helm inside the bubble: floor, seat, console with dials, wheel and throttles
+  cockpitFloor(d, m, 0, 0.893, 0.1, 0.4, 0.55, m.deck2);
+  const seat = bucketSeat(m, 0.4, 0.2, 0.38);
+  seat.position.set(0, 0.89, 0.35);
+  d.add(seat);
+  const con = dashboard(m, 0.44, 0.16, 0.22, 1);
+  con.position.set(0, 0.97, -0.32);
+  d.add(con);
+  const wheel = steeringWheel(m, 0.12);
+  wheel.position.set(0, 1.1, -0.17);
+  wheel.rotation.x = -0.55;
+  d.add(wheel);
+  const thr = throttles(m, 2);
+  thr.position.set(0.15, 1.05, -0.33);
+  d.add(thr);
+  antenna(d, m, -0.35, 0.89, 1.15, 1.1, 0.15);
+}
+
+// MARLIN GT: two-seat cockpit under the canopy, engine hatch details, surface drives with spinning props, trim tabs
+function offshoreDetails(g, m, fx, def, secs) {
+  const d = detailGroup(g);
+  const L = def.length, zt = L / 2;
+  // cockpit
+  for (const sx of [-0.26, 0.26]) {
+    const s = bucketSeat(m, 0.4, 0.22, 0.42);
+    s.position.set(sx, 0.49, 0.55);
+    d.add(s);
+  }
+  d.add(part(rbox(0.1, 0.12, 0.5, 0.03), m.dark, 0, 0.55, 0.5));
+  const dash = dashboard(m, 1.0, 0.14, 0.2, 2);
+  dash.position.set(0, 0.57, -0.25);
+  d.add(dash);
+  const wheel = steeringWheel(m, 0.12);
+  wheel.position.set(-0.26, 0.69, -0.08);
+  wheel.rotation.x = -0.5;
+  d.add(wheel);
+  const thr = throttles(m, 2);
+  thr.position.set(0.26, 0.6, -0.2);
+  d.add(thr);
+  canopyFrames(d, m.trim, [0, 0.48, 0.1], 0.7875, 0.465, 1.725, [-0.8, 0.8], 0.018);
+  // engine hatch: carbon centre panel, seams, latches, louvres, grilles in the scoops
+  d.add(part(rbox(0.26, 0.016, 0.82, 0.006), m.carbon, 0, 0.566, 2.25));
+  for (const z of [1.77, 2.63]) d.add(part(rbox(1.16, 0.006, 0.014, 0.003), m.dark, 0, 0.562, z));
+  for (const sx of [-0.58, 0.58]) d.add(part(rbox(0.014, 0.006, 0.86, 0.003), m.dark, sx, 0.562, 2.2));
+  for (const sx of [-1, 1]) {
+    for (let i = 0; i < 5; i++) d.add(part(rbox(0.012, 0.04, 0.11, 0.004), m.dark, sx * 0.703, 0.455, 1.86 + i * 0.17));
+    d.add(part(rbox(0.24, 0.085, 0.012, 0.004), m.grille, sx * 0.36, 0.6, 1.762));
+    d.add(part(rbox(0.07, 0.018, 0.045, 0.006), m.metal, sx * 0.45, 0.566, 2.6));
+  }
+  // bow hatch and cleats
+  hatch(d, m, 0, deckY(secAt(secs, -1.95), 0) + 0.016, -1.95, 0.5, 0.42, deckTilt(secs, -1.95));
+  for (const sx of [-1, 1]) {
+    cleat(d, m, sx * 0.42, deckY(secAt(secs, -2.35), 0.42), -2.35, sx * 0.3);
+    cleat(d, m, sx * 0.98, deckY(secAt(secs, 2.85), 0.98), 2.85, Math.PI / 2);
+    // slanted vents in the hull sides
+    for (let i = 0; i < 4; i++) {
+      const z0 = -0.55 + i * 0.16;
+      const [zA, zB] = sx > 0 ? [z0 + 0.06, z0] : [z0, z0 + 0.06];
+      d.add(part(sidePatch(secs, sx, zA, zB, (s) => lerp(s.ym, s.yd, 0.5), (s) => lerp(s.ym, s.yd, 0.86), { off: 0.01, nu: 2, nv: 2, shear: -0.1 }), m.dark));
+    }
+    // trim tab with its ram, surface drive with skeg and propeller
+    d.add(part(rbox(0.42, 0.025, 0.28, 0.01), m.brushed, sx * 0.78, -0.21, zt + 0.13));
+    d.add(part(tubeGeo([[sx * 0.78, 0.0, zt + 0.005], [sx * 0.78, -0.2, zt + 0.2]], 0.018, 6), m.metal));
+    const x = sx * 0.45;
+    d.add(part(rbox(0.15, 0.15, 0.6, 0.06), m.brushed, x, -0.3, zt + 0.3));
+    d.add(part(finGeo([[zt + 0.1, -0.37], [zt + 0.5, -0.37], [zt + 0.48, -0.5], [zt + 0.25, -0.5]], 0.02), m.brushed, x, 0, 0));
+    const p = propeller(m, fx, 0.17, 4);
+    p.position.set(x, -0.33, zt + 0.63);
+    d.add(p);
+  }
+  nameplate(d, def.name, '#ffffff', 0, -0.03, zt + 0.006, 1.0);
+  brakeLight(d, m, 0, 0.32, zt + 0.012, 0.7, [-0.42, 0.42]);
+  d.add(part(rbox(1.9, 0.035, 0.012, 0.005), m.dark, 0, 1.05, 3.142));
+  antenna(d, m, -0.55, 0.56, 2.6, 0.9, 0.12);
+}
+
+// TYPHOON 07: safety-cell cockpit, engine air intake, carbon pod panels, grilles, mirrors, skid fins
+function hydroDetails(g, m, def, bsecs, ssecs) {
+  const d = detailGroup(g);
+  cockpitFloor(d, m, 0, 0.503, 0.25, 0.46, 0.84);
+  const seat = bucketSeat(m, 0.4, 0.22, 0.4);
+  seat.position.set(0, 0.5, 0.55);
+  d.add(seat);
+  const dash = dashboard(m, 0.48, 0.12, 0.16, 1);
+  dash.position.set(0, 0.58, -0.2);
+  d.add(dash);
+  const wheel = steeringWheel(m, 0.11);
+  wheel.position.set(0, 0.69, 0.02);
+  wheel.rotation.x = -0.5;
+  d.add(wheel);
+  canopyFrames(d, m.carbon, [0, 0.47, 0.25], 0.5225, 0.4675, 0.935, [-0.75, 0.75], 0.014);
+  // engine air intake behind the cockpit
+  d.add(part(rbox(0.42, 0.26, 0.7, 0.12), m.main, 0, 0.58, 1.62));
+  d.add(part(rbox(0.3, 0.15, 0.015, 0.02), m.grille, 0, 0.6, 1.268));
+  d.add(part(rbox(0.12, 0.012, 0.6, 0.005), m.accent, 0, 0.711, 1.64));
+  for (const sx of [-1, 1]) {
+    const x = sx * 0.78;
+    // jet pods: intake grille, carbon side panel with the name, heat ring at the nozzle
+    d.add(part(rbox(0.34, 0.016, 0.28, 0.006), m.grille, x, 0.432, 1.98));
+    d.add(part(rbox(0.008, 0.13, 0.86, 0.004), m.carbon, sx * 1.134, 0.12, 2.3));
+    nameplate(d, 'TYPHOON', '#ffffff', sx * 1.141, 0.12, 2.3, 0.6, (sx * Math.PI) / 2);
+    d.add(part(new THREE.TorusGeometry(0.37, 0.022, 6, 24), m.brushed, x, 0.05, 2.99));
+    // mirrors on stalks
+    d.add(part(tubeGeo([[sx * 0.5, 0.47, -0.1], [sx * 0.62, 0.6, -0.12]], 0.01, 5), m.dark));
+    d.add(part(rbox(0.12, 0.07, 0.04, 0.015), m.main, sx * 0.64, 0.62, -0.12));
+    d.add(part(rbox(0.1, 0.055, 0.005, 0.01), m.metal, sx * 0.64, 0.62, -0.098));
+    // sponsons: deck vent and a skid fin under the stern
+    const sg = new THREE.Group();
+    sg.position.set(sx * 1.12, -0.05, -1.25);
+    d.add(sg);
+    const s1 = secAt(ssecs, 1.25);
+    sg.add(part(rbox(0.26, 0.012, 0.12, 0.005), m.grille, 0, deckY(s1, 0) + 0.006, 1.25));
+    const sk = secAt(ssecs, 1.2);
+    sg.add(part(finGeo([[0.95, sk.yk + 0.05], [1.55, sk.yk + 0.05], [1.5, sk.yk - 0.24], [1.2, sk.yk - 0.26]], 0.03), m.dark, sx * 0.18, 0, 0));
+  }
+  // rear wing: gurney flap and brake light
+  d.add(part(rbox(2.1, 0.04, 0.012, 0.005), m.dark, 0, 1.19, 3.06));
+  brakeLight(d, m, 0, 1.13, 3.08, 0.9, [-0.4, 0.4]);
+  antenna(d, m, 0.95, 0.425, 2.72, 0.8, 0.1);
+}
+
+// AURORA X: reclined seat, holographic HUD and yoke, panel seams, glowing vents, running lights
+function hoverDetails(g, m, def, bsecs, neon) {
+  const d = detailGroup(g);
+  cockpitFloor(d, m, 0, 0.352, 0.1, 0.5, 1.02);
+  const seat = bucketSeat(m, 0.38, 0.18, 0.4);
+  seat.position.set(0, 0.35, 0.5);
+  d.add(seat);
+  const dash = dashboard(m, 0.46, 0.1, 0.16, 1);
+  dash.position.set(0, 0.39, -0.36);
+  d.add(dash);
+  d.add(part(new THREE.PlaneGeometry(0.42, 0.1575), m.hud, 0, 0.52, -0.32, -0.28));
+  const yoke = new THREE.Group();
+  yoke.position.set(0, 0.47, -0.1);
+  yoke.rotation.x = -0.35;
+  yoke.add(part(rbox(0.34, 0.035, 0.035, 0.012), m.dark));
+  for (const sx of [-1, 1]) yoke.add(part(new THREE.CapsuleGeometry(0.02, 0.09, 3, 8), m.rubber, sx * 0.17, 0.035, 0));
+  yoke.add(part(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 8), m.brushed, 0, 0, -0.15, Math.PI / 2));
+  d.add(yoke);
+  canopyFrames(d, m.trim, [0, 0.32, 0.1], 0.5775, 0.385, 1.155, [-0.8, 0.8], 0.014);
+  // panel seams in the bodywork
+  for (const x of [-0.78, 0.78]) d.add(part(deckStripe(bsecs, x, 0.012, -2.3, 2.5, { off: 0.006, nu: 24 }), seamMat()));
+  for (const z of [-1.55, 1.6, 2.3]) d.add(part(deckStripe(bsecs, 0, 2.6, z - 0.006, z + 0.006, { off: 0.011, nu: 2, inset: 0.97 }), seamMat()));
+  d.add(part(finGeo([[1.5, 0], [1.85, 0], [1.82, 0.1], [1.62, 0.13]], 0.035), m.accent, 0, deckY(secAt(bsecs, 1.68), 0) - 0.005, 0));
+  for (const sx of [-1, 1]) {
+    const x = sx * 1.33;
+    // side pods: intake grille, glowing vents and exhaust, white running lights
+    const intake = part(new THREE.CircleGeometry(1, 20), m.grille, x, 0.05, -1.907, 0, Math.PI, 0);
+    intake.scale.set(0.1, 0.08, 1);
+    d.add(intake);
+    const rim = part(new THREE.TorusGeometry(1, 0.14, 5, 20), m.metal, x, 0.05, -1.905);
+    rim.scale.set(0.1, 0.08, 0.1);
+    d.add(rim);
+    for (let i = 0; i < 3; i++) d.add(part(rbox(0.18, 0.012, 0.055, 0.005), neon, x, 0.262, 1.25 + i * 0.2));
+    d.add(part(new THREE.CircleGeometry(0.07, 18), neon, x, 0.05, 2.707));
+    d.add(part(new THREE.CapsuleGeometry(0.012, 0.16, 3, 6), lampMat('#f4fbff'), x, 0.17, -1.89, 0, 0, Math.PI / 2));
+    d.add(halo('#e8f6ff', 0.34, x, 0.17, -1.93));
+  }
+  nameplate(d, def.name, '#7dfcff', 0, 1.087, 2.8, 0.9, 0, -Math.PI / 2);
+  brakeLight(d, m, 0, 1.05, 3.108, 1.4, [-0.4, 0.4]);
+}
 
 /* ---------- assembly */
 
 // Merge all the little parts into one mesh per material (fast to draw). Moving parts and lights stay separate.
 function bake(root) {
   root.updateMatrixWorld(true);
-  const buckets = new Map(), keep = [];
-  const add = (mat, P, N, U, start, count) => {
-    let b = buckets.get(mat);
-    if (!b) buckets.set(mat, (b = []));
+  const buckets = [new Map(), new Map()], keep = []; // [0] always drawn, [1] detail (hidden far away)
+  const add = (det, mat, P, N, U, start, count) => {
+    const bk = buckets[det ? 1 : 0];
+    let b = bk.get(mat);
+    if (!b) bk.set(mat, (b = []));
     b.push({ P: P.subarray(start * 3, (start + count) * 3), N: N.subarray(start * 3, (start + count) * 3), U: U ? U.subarray(start * 2, (start + count) * 2) : null, count });
   };
-  const addMesh = (o) => {
+  const addMesh = (o, det) => {
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
     if (!g.attributes.normal) g.computeVertexNormals();
     g.applyMatrix4(o.matrixWorld);
     const n = g.attributes.position.count;
     const P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv ? g.attributes.uv.array : null;
-    if (!Array.isArray(o.material)) { add(o.material, P, N, U, 0, n); return; }
+    if (!Array.isArray(o.material)) { add(det, o.material, P, N, U, 0, n); return; }
     for (const gr of g.groups) {
       const mat = o.material[gr.materialIndex || 0];
-      if (mat) add(mat, P, N, U, gr.start, Math.min(gr.count, n - gr.start));
+      if (mat) add(det, mat, P, N, U, gr.start, Math.min(gr.count, n - gr.start));
     }
   };
-  const walk = (o) => {
+  const walk = (o, det) => {
     for (const c of o.children) {
-      if (c.userData.keep || c.isSprite) { keep.push(c); continue; }
-      if (c.isMesh) addMesh(c);
-      walk(c);
+      const dc = det || !!c.userData.detail;
+      if (c.userData.keep || c.isSprite) { keep.push([c, dc]); continue; }
+      if (c.isMesh) addMesh(c, dc);
+      walk(c, dc);
     }
   };
-  walk(root);
+  walk(root, false);
   const out = new THREE.Group();
+  const detail = new THREE.Group();
+  emitBuckets(buckets[0], out);
+  emitBuckets(buckets[1], detail);
+  if (detail.children.length || keep.some((k) => k[1])) {
+    out.add(detail);
+    out.userData.detail = detail;
+  }
+  for (const [k, dc] of keep) (dc ? detail : out).attach(k);
+  return out;
+}
+
+function emitBuckets(buckets, out) {
   for (const [mat, list] of buckets) {
     let n = 0;
     for (const s of list) n += s.count;
@@ -1072,20 +1591,40 @@ function bake(root) {
     if (mat.transparent) mesh.renderOrder = 1;
     out.add(mesh);
   }
-  for (const k of keep) out.attach(k);
-  return out;
 }
 
-export function createBoatModel(def, { paint = null, number = 7 } = {}) {
-  const m = boatMaterials(def.colors, paint);
+// GRAPHICS: LOW draws the plain boats; AUTO and HIGH draw the detailed ones.
+let boatHi = true;
+export function setBoatQuality(hi) { boatHi = !!hi; }
+export function boatQualityHi() { return boatHi; }
+const FINISH = { offshore: 'metal', hover: 'pearl' };
+// where each boat sits in the water, for the foam around its hulls: [x, z, half length, half width]
+const FOOTPRINT = {
+  runabout: [[0, 0.05, 2.45, 1.0]],
+  sport: [[0, 0.05, 2.65, 1.05]],
+  cat: [[-0.98, 0, 2.95, 0.42], [0.98, 0, 2.95, 0.42]],
+  offshore: [[0, 0.05, 3.25, 1.2]],
+  hydro: [[0, 1.0, 2.1, 1.1], [-1.12, -1.25, 1.65, 0.4], [1.12, -1.25, 1.65, 0.4]],
+  hover: [[0, 0, 3.15, 1.15], [-1.33, 0.4, 2.3, 0.26], [1.33, 0.4, 2.3, 0.26]],
+};
+const DETAIL_DIST2 = 65 * 65; // detail parts are hidden on boats farther away than this (metres, squared)
+
+export function createBoatModel(def, { paint = null, number = 7, hi = boatHi } = {}) {
+  const m = boatMaterials(def.colors, paint, hi, FINISH[def.model]);
+  m.hi = hi;
   m.num = decalMat(numberTexture(number));
   m.text = decalMat(textDecalTex('SUNWAKE'), def.colors.accent);
   const fx = { props: [], halos: [] };
   const build = BUILDERS[def.model] || BUILDERS.runabout;
   const res = build(def, m, fx);
   const root = new THREE.Group();
-  root.add(bake(res.group));
-  root.userData = { mats: m, jets: res.jets, def, glow: !!res.glow, neon: res.neon || null, props: fx.props, halos: fx.halos, jetLevel: 0.3 };
+  const baked = bake(res.group);
+  root.add(baked);
+  root.userData = {
+    mats: m, jets: res.jets, def, glow: !!res.glow, neon: res.neon || null, props: fx.props, halos: fx.halos, jetLevel: 0.3,
+    hi, detail: baked.userData.detail || null, brakeK: 0.25, footprint: FOOTPRINT[def.model] || FOOTPRINT.runabout,
+    waterGlow: res.waterGlow ? new THREE.Color(res.waterGlow) : null, // colour the water glows under the boat
+  };
   return root;
 }
 
@@ -1093,11 +1632,21 @@ export function repaintBoat(model, hex) {
   model.userData.mats.main.color.set(hex || model.userData.def.colors.main);
 }
 
-/** Per-frame touches: propellers spin with the throttle, jet glow flares with throttle and nitro. */
-export function animateBoat(model, dt, body) {
+/**
+ * Per-frame touches: propellers spin with the throttle, jet glow flares with throttle and nitro, brake
+ * lights glow when braking, and small detail parts are skipped on boats far from the camera.
+ */
+export function animateBoat(model, dt, body, camPos = null) {
   const u = model.userData;
   if (!u || !body) return;
   const th = Math.min(1, Math.abs(body.throttle || 0));
+  if (u.detail && camPos) u.detail.visible = model.position.distanceToSquared(camPos) < DETAIL_DIST2;
+  if (u.mats.brake) {
+    const target = (body.throttle || 0) < -0.1 ? 1 : 0.25;
+    u.brakeK += (target - u.brakeK) * Math.min(1, dt * 14);
+    u.mats.brake.color.setRGB(1, 0.13, 0.08).multiplyScalar(0.3 + 0.7 * u.brakeK);
+    u.mats.brakeHalo.opacity = 0.06 + 0.8 * u.brakeK;
+  }
   if (u.props && u.props.length) {
     const spin = dt * (5 + 60 * th);
     for (const p of u.props) p.rotation.z += spin;

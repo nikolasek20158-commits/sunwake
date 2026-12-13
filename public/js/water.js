@@ -28,6 +28,7 @@ export const WAVES = RAW.map(([deg, L, A, phi]) => {
   return { dx: Math.cos(a), dz: Math.sin(a), k, A, w: periodicOmega(k), phi, L };
 });
 const NW = WAVES.length;
+export const MAX_HULLS = 16; // hulls (a catamaran has two) that make foam in the water (GRAPHICS: AUTO and HIGH)
 
 export const waveState = { scale: 1 };
 
@@ -159,6 +160,10 @@ uniform float uFogNear;
 uniform float uFogFar;
 uniform sampler2D uShore;
 uniform vec4 uShoreRect;
+uniform vec4 uHull[${MAX_HULLS}];
+uniform vec4 uHullS[${MAX_HULLS}];
+uniform vec4 uHullG[${MAX_HULLS}];
+uniform int uHullN;
 varying vec3 vWorld;
 varying float vH;
 varying float vDist;
@@ -224,6 +229,38 @@ void main() {
   float shoreFoam = (1.0 - smoothstep(0.0, 3.0, sh)) * step(-4.0, shore);
   col = mix(col, uFoam, clamp(crestFoam * 0.55 + shoreFoam * 0.85, 0.0, 1.0));
 
+  // boats (GRAPHICS: AUTO and HIGH): white water where the hulls cut the surface, a soft shade under them,
+  // and the glow under hover boats
+  if (uHullN > 0 && near > 0.0) {
+    float hf = 0.0, hs = 0.0;
+    vec3 hg = vec3(0.0);
+    for (int i = 0; i < ${MAX_HULLS}; i++) {
+      if (i >= uHullN) break;
+      vec4 H = uHull[i];
+      vec4 S = uHullS[i];
+      vec2 d = P.xz - H.xy;
+      float reach = S.x + 4.0;
+      if (dot(d, d) > reach * reach) continue;
+      // hull outline: square stern, full beam to just ahead of the middle, then narrowing to a pointed bow
+      float s = dot(d, H.zw);                              // metres toward the bow
+      float t = abs(d.x * H.w - d.y * H.z);                // metres to the side
+      float sc = clamp(s, -S.x, S.x);
+      float u = max(sc / S.x - 0.1, 0.0) / 0.9;
+      float w = S.y * sqrt(max(1.0 - u * u, 0.0));
+      float dist = s == sc ? t - w : length(vec2(s - sc, max(t - w, 0.0))); // metres outside (negative inside)
+      float a = sc / S.x;                                  // -1 at the stern, +1 at the bow
+      float spd = S.z;
+      float wid = 0.22 + 0.7 * spd + 0.9 * spd * smoothstep(0.2, 1.0, a);
+      float ring = (1.0 - smoothstep(0.0, wid, dist)) * smoothstep(-0.3, 0.0, dist);
+      hf = max(hf, ring * S.w * (0.45 + 0.55 * fn));
+      hs = max(hs, (1.0 - smoothstep(-0.4, 1.3, dist)) * S.w);
+      hg += uHullG[i].rgb * uHullG[i].a * (1.0 - smoothstep(-1.2, 3.0, dist));
+    }
+    col *= 1.0 - 0.3 * hs;
+    col += hg * (0.85 + 0.15 * sin(uTime * 5.0));
+    col = mix(col, uFoam, clamp(hf, 0.0, 0.9));
+  }
+
   // haze into the horizon
   float f = smoothstep(uFogNear, uFogFar, vDist);
   if (f > 0.0) {
@@ -275,6 +312,7 @@ function buildGrid() {
 }
 
 const _dir = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
 
 export class Water {
   constructor(skyUniforms, preset) {
@@ -298,6 +336,10 @@ export class Water {
       uFogFar: { value: preset.fogFar },
       uShore: { value: shore.tex },
       uShoreRect: { value: shore.rect },
+      uHull: { value: Array.from({ length: MAX_HULLS }, () => new THREE.Vector4()) },
+      uHullS: { value: Array.from({ length: MAX_HULLS }, () => new THREE.Vector4(1, 1, 0, 0)) },
+      uHullG: { value: Array.from({ length: MAX_HULLS }, () => new THREE.Vector4()) },
+      uHullN: { value: 0 },
     };
     // keep sky uniforms shared (same objects) but give water its own time
     this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, fog: false });
@@ -311,6 +353,31 @@ export class Water {
     this.uniforms.uShore.value.dispose();
     this.uniforms.uShore.value = shore.tex;
     this.uniforms.uShoreRect.value.copy(shore.rect);
+  }
+
+  /** Boats nearest the camera first (or null): where their hulls meet the water. */
+  setHulls(list, t) {
+    const U = this.uniforms;
+    let n = 0;
+    for (let k = 0; list && k < list.length && n < MAX_HULLS; k++) {
+      const b = list[k], M = b.model, B = b.body, def = b.def;
+      _fwd.set(0, 0, -1).applyQuaternion(M.quaternion);
+      const l = Math.hypot(_fwd.x, _fwd.z) || 1;
+      const fx = _fwd.x / l, fz = _fwd.z / l; // forward; right is (-fz, fx)
+      const sp = Math.hypot(B.vel.x, B.vel.z);
+      const depth = waterHeight(M.position.x, M.position.z, t) - (M.position.y - 0.32 * def.height);
+      const sub = Math.min(1, Math.max(0, (depth + 0.15) / 0.45)); // 0 while flying off a ramp
+      const g = M.userData.waterGlow;
+      const prints = M.userData.footprint || [[0, 0, def.length * 0.5, def.width * 0.5]];
+      for (let j = 0; j < prints.length && n < MAX_HULLS; j++, n++) {
+        const [ox, oz, hl, hw] = prints[j];
+        U.uHull.value[n].set(M.position.x - fz * ox - fx * oz, M.position.z + fx * ox - fz * oz, fx, fz);
+        U.uHullS.value[n].set(hl, hw, Math.min(1, sp / 22), sub);
+        if (g && j === 0) U.uHullG.value[n].set(g.r, g.g, g.b, 0.5 * sub);
+        else U.uHullG.value[n].set(0, 0, 0, 0);
+      }
+    }
+    U.uHullN.value = n;
   }
 
   update(camera, t) {

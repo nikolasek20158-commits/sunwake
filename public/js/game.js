@@ -1,7 +1,7 @@
 // The 3D game: boats, solo races with bots, free roam, multiplayer sync, HUD.
 import * as THREE from 'three';
 import { BoatBody, collideStatic, collideBoats, collideBuoys } from './physics.js';
-import { createBoatModel, repaintBoat, disposeObject, animateBoat } from './models.js';
+import { createBoatModel, repaintBoat, disposeObject, animateBoat, setBoatQuality, boatQualityHi } from './models.js';
 import { RACE_MAP, FREE_MAP } from './maps.js';
 import { Race } from './race.js';
 import { BotDriver } from './bots.js';
@@ -65,6 +65,18 @@ class Boat {
     this.color = paintHex(paint) || this.def.colors.main;
   }
 
+  /** Build the model again (after the graphics setting changed), keeping where it is. */
+  rebuild() {
+    const old = this.model;
+    this.model = createBoatModel(this.def, { paint: paintHex(this.paint), number: this.number });
+    this.model.position.copy(old.position);
+    this.model.quaternion.copy(old.quaternion);
+    this.model.visible = old.visible;
+    this.scene.add(this.model);
+    this.scene.remove(old);
+    disposeObject(old);
+  }
+
   dispose() {
     this.scene.remove(this.model);
     disposeObject(this.model);
@@ -83,6 +95,7 @@ export class Game {
     this.sound = sound;
     this.net = net;
     this.app = app;
+    this.hiQuality = boatQualityHi(); // detailed boats and water (GRAPHICS: AUTO and HIGH)
     this.mode = 'none';           // 'show' | 'race' | 'free'
     this.boats = [];              // boats simulated on this computer
     this.remotes = new Map();     // boats driven by other players (or by the host's bots)
@@ -127,6 +140,33 @@ export class Game {
   }
 
   get playing() { return this.mode === 'race' || this.mode === 'free'; }
+
+  /** GRAPHICS changed between LOW and AUTO/HIGH: rebuild every boat and get the new shaders ready. */
+  setQuality(hi) {
+    hi = !!hi;
+    if (hi === this.hiQuality) return;
+    this.hiQuality = hi;
+    setBoatQuality(hi);
+    for (const b of this.boats) b.rebuild();
+    for (const r of this.remotes.values()) r.rebuild();
+    if (this.show) this.show.rebuild();
+    if (!hi) this.world.water.setHulls(null, 0);
+    this.warmUp();
+  }
+
+  /** Boats whose hulls make foam in the water: all of them, nearest first when there are many. */
+  nearBoats() {
+    const out = this._near || (this._near = []);
+    out.length = 0;
+    for (const b of this.boats) if (b.model.visible) out.push(b);
+    for (const r of this.remotes.values()) if (r.seen && r.model.visible) out.push(r);
+    if (this.show && this.show.model.visible) out.push(this.show);
+    if (out.length > 4) {
+      const c = this.camera.position;
+      out.sort((a, b) => a.model.position.distanceToSquared(c) - b.model.position.distanceToSquared(c));
+    }
+    return out;
+  }
 
   /**
    * Get every boat's shaders ready while the game loads, and keep them ready: otherwise the
@@ -565,9 +605,10 @@ export class Game {
     for (const b of this.boats) this.syncModel(b, freeze ? 1 : alpha);
     if (this.show) this.syncModel(this.show, freeze ? 1 : alpha);
     for (const r of this.remotes.values()) this.updateRemote(r, tw);
-    for (const b of this.boats) animateBoat(b.model, dt, b.body);
-    if (this.show) animateBoat(this.show.model, dt, this.show.body);
-    for (const r of this.remotes.values()) animateBoat(r.model, dt, r.body);
+    const camPos = this.camera.position;
+    for (const b of this.boats) animateBoat(b.model, dt, b.body, camPos);
+    if (this.show) animateBoat(this.show.model, dt, this.show.body, camPos);
+    for (const r of this.remotes.values()) animateBoat(r.model, dt, r.body, camPos);
 
     // effects
     for (const b of this.boats) { this.emitSpray(b, dt, tw); this.trackWake(b, tw); }
@@ -586,6 +627,7 @@ export class Game {
       this.orbit.update(dt, this.show.model.position, tw, L * 1.6 + 3.2, 2.1, this.look);
     }
 
+    if (this.hiQuality) this.world.water.setHulls(this.nearBoats(), tw);
     this.world.update(tw, dt, this.camera, this.clock);
     if (this.mode === 'free') this.checkCoins();
     this.gameplayUpdate(dt);

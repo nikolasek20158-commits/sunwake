@@ -1,6 +1,7 @@
 // SUNWAKE — starts the 3D view and runs the menus: accounts, garage, friends, rooms, chat.
 import * as THREE from 'three';
 import { World } from './world.js';
+import { setBoatQuality } from './models.js';
 import { Graphics } from './perf.js';
 import { Game } from './game.js';
 import { Net } from './net.js';
@@ -41,6 +42,7 @@ try {
   throw e;
 }
 const gfx = new Graphics(renderer); // picks the resolution (and keeps adjusting it in AUTO mode)
+setBoatQuality(gfx.hi); // detailed boats on AUTO and HIGH, simpler ones on LOW
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -385,9 +387,9 @@ for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('cl
 $('btn-sound').addEventListener('click', () => { sound.init(); sound.setEnabled(!sound.enabled); renderMenu(); });
 
 const GFX_INFO = {
-  auto: 'Graphics: AUTO. Adjusts the sharpness by itself to keep the game smooth.',
-  high: 'Graphics: HIGH. Always full sharpness (needs a fast computer).',
-  low: 'Graphics: LOW. Fewer pixels for slower computers. Smoothest, a bit softer.',
+  auto: 'Graphics: AUTO. Detailed boats and water. Adjusts the sharpness by itself to keep the game smooth.',
+  high: 'Graphics: HIGH. Detailed boats and water at full sharpness (needs a fast device).',
+  low: 'Graphics: LOW. Simpler boats and water, fewer pixels. Smoothest on slower devices.',
 };
 function renderGfx() {
   $('btn-gfx').textContent = gfx.label();
@@ -397,6 +399,7 @@ for (const id of ['btn-gfx', 'pz-gfx']) {
   $(id).addEventListener('click', () => {
     toast(GFX_INFO[gfx.cycle()]);
     renderGfx();
+    game.setQuality(gfx.hi);
   });
 }
 renderGfx();

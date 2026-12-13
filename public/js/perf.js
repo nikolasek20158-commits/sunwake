@@ -1,6 +1,7 @@
 // Keeps the game smooth by choosing how many pixels to draw.
 // AUTO watches the frame rate while you play and lowers or raises the resolution to hold ~60 FPS.
 // HIGH always draws at full sharpness; LOW always draws fewer pixels for slow computers.
+// AUTO and HIGH also draw the detailed boats and the foam around hulls; LOW draws the simpler ones.
 import { clamp } from './util.js';
 
 export const GFX_MODES = ['auto', 'high', 'low'];
@@ -44,6 +45,8 @@ export class Graphics {
     window.addEventListener('resize', () => this.onResize());
   }
 
+  /** Detailed boats and water: AUTO and HIGH. LOW keeps the simpler look. */
+  get hi() { return this.mode !== 'low'; }
   get max() { return Math.min(window.devicePixelRatio || 1, 2); }
   get min() { return Math.min(this.max, 0.6); }
   cssPixels() { return Math.max(1, window.innerWidth * window.innerHeight); }
