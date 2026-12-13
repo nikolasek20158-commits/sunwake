@@ -567,3 +567,21 @@ body.no-nitro .hud-br .nitro, body.no-nitro .t-nitro { display: none !important;
   .yname-styles button { height: 64px; }
 }
 body.yn-open #scr-garage .side { visibility: hidden; }
+
+/* ---------- yacht horn button (phones): sits where the nitro button is, the yacht has no nitro ---------- */
+.t-horn {
+  display: none; position: absolute; z-index: 2; pointer-events: auto; touch-action: none; padding: 0; border-radius: 50%;
+  width: var(--nitro); height: var(--nitro); flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  right: calc(var(--sar) + var(--ex) + var(--stick) * 1.12 - var(--nitro) / 2);
+  bottom: calc(var(--sab) + var(--ey) + var(--stick) * 1.3 - var(--nitro) / 2);
+  background: radial-gradient(circle at 50% 35%, rgba(255,216,110,.3), rgba(8,26,60,.82) 70%);
+  border: 2px solid var(--gold); box-shadow: 0 6px 18px rgba(4,12,32,.35);
+  color: var(--gold); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.t-horn span { font: 400 calc(var(--nitro) * .38)/1 var(--display); }
+.t-horn small { font: 700 calc(var(--nitro) * .12)/1 var(--mono); letter-spacing: .12em; }
+.t-horn.on { background: var(--gold); color: var(--ink); transform: scale(.94); box-shadow: 0 0 26px rgba(255,207,74,.9); }
+body.has-horn .t-horn { display: flex; }
+@media (orientation: portrait) {
+  .t-horn { right: calc(var(--sar) + var(--ex) + var(--stick) / 2 - var(--nitro) / 2); bottom: calc(var(--sab) + var(--ey) + var(--stick) * 1.42 - var(--nitro) / 2); }
+}

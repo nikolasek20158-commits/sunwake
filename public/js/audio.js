@@ -91,6 +91,77 @@ export class Sound {
     s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
 
+  /**
+   * The yacht's horn: a deep two-tone ship's horn that sounds for as long as it is held, with an echo
+   * rolling back off the water. vol 0..1 (quieter for far-away boats). Returns { setVol, stop }.
+   */
+  hornStart(vol = 1) {
+    if (!this.ctx) return null;
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (!this.hornBus) {
+      // shared: a compressor keeps the big horn loud without crackling, plus a soft echo
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.25;
+      comp.connect(this.master);
+      const delay = ctx.createDelay(1.5); delay.delayTime.value = 0.46;
+      const fb = ctx.createGain(); fb.gain.value = 0.3;
+      const damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 650;
+      const wet = ctx.createGain(); wet.gain.value = 0.42;
+      delay.connect(damp); damp.connect(fb); fb.connect(delay); damp.connect(wet); wet.connect(comp);
+      this.hornBus = comp;
+      this.hornEcho = delay;
+    }
+    // body of the horn: shaped like brass, with the low "hull" resonance boosted
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(512);
+    for (let i = 0; i < 512; i++) { const x = (i / 256) - 1; curve[i] = Math.tanh(x * 1.8); }
+    shaper.curve = curve;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1250; lp.Q.value = 0.7;
+    const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = 230; body.Q.value = 1.1; body.gain.value = 7;
+    const bell = ctx.createBiquadFilter(); bell.type = 'peaking'; bell.frequency.value = 560; bell.Q.value = 2; bell.gain.value = 4;
+    const env = ctx.createGain(); env.gain.value = 0;
+    const out = ctx.createGain(); out.gain.value = vol;
+    shaper.connect(lp); lp.connect(body); body.connect(bell); bell.connect(env); env.connect(out);
+    out.connect(this.hornBus); out.connect(this.hornEcho);
+    // two deep tones about a fifth apart (like a big ship's whistle), each a pair of slightly detuned saws
+    const oscs = [];
+    for (const [f, g] of [[87, 0.34], [87.4, 0.26], [130.8, 0.26], [131.4, 0.2], [43.6, 0.22]]) {
+      const o = ctx.createOscillator();
+      o.type = f < 60 ? 'triangle' : 'sawtooth';
+      o.frequency.setValueAtTime(f * 0.91, t);
+      o.frequency.exponentialRampToValueAtTime(f, t + 0.22); // horns start a little flat and swell up
+      const og = ctx.createGain(); og.gain.value = g;
+      o.connect(og); og.connect(shaper);
+      o.start(t);
+      oscs.push(o);
+    }
+    // a breath of air through the trumpet
+    const air = ctx.createBufferSource(); air.buffer = this.noiseBuf; air.loop = true;
+    const af = ctx.createBiquadFilter(); af.type = 'bandpass'; af.frequency.value = 480; af.Q.value = 1.4;
+    const ag = ctx.createGain(); ag.gain.value = 0.05;
+    air.connect(af); af.connect(ag); ag.connect(env);
+    air.start(t, Math.random());
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.exponentialRampToValueAtTime(1.15, t + 0.09);
+    env.gain.exponentialRampToValueAtTime(0.9, t + 0.4);
+    let stopped = false;
+    return {
+      setVol: (v) => { if (!stopped) out.gain.setTargetAtTime(v, ctx.currentTime, 0.1); },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        const n = ctx.currentTime;
+        env.gain.cancelScheduledValues(n);
+        env.gain.setValueAtTime(env.gain.value, n);
+        env.gain.setTargetAtTime(0.0001, n, 0.12);
+        for (const o of oscs) o.frequency.setTargetAtTime(o.frequency.value * 0.96, n, 0.2); // sags as the air runs out
+        for (const o of oscs) o.stop(n + 0.9);
+        air.stop(n + 0.9);
+        setTimeout(() => out.disconnect(), 1200);
+      },
+    };
+  }
+
   play(name, v = 1) {
     switch (name) {
       case 'click': this.tone(1300, 0.05, 'square', 0.05); break;

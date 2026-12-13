@@ -81,6 +81,7 @@ class Boat {
   }
 
   dispose() {
+    if (this.hornVoice) { this.hornVoice.stop(); this.hornVoice = null; }
     this.scene.remove(this.model);
     disposeObject(this.model);
     if (this.wake) this.wake.dispose();
@@ -308,7 +309,9 @@ export class Game {
     this.paused = false;
     clearPressed();
     this.minimap.setWorld(this.world);
-    this.hud.help.textContent = 'ESC pause · R reset · C camera · RIGHT MOUSE look' + (this.mp ? ' · T chat' : '');
+    const horn = !!(this.player && this.player.def.horn);
+    this.hud.help.textContent = 'ESC pause · R reset · C camera · RIGHT MOUSE look' + (horn ? ' · H horn' : '') + (this.mp ? ' · T chat' : '');
+    document.body.classList.toggle('has-horn', horn); // the phone's H button
     // boats without nitro (the yacht) hide the nitro bar and the N2O button
     document.body.classList.toggle('no-nitro', !!this.player && !this.player.body.canBoost);
     this.updateGateStates();
@@ -513,7 +516,10 @@ export class Game {
 
   onState(m) {
     const r = this.remotes.get(m.n);
-    if (r) this.pushSnap(r, m.ts, m.d);
+    if (r) {
+      this.pushSnap(r, m.ts, m.d);
+      r.hornWanted = Array.isArray(m.d) && m.d[17] === 1 && !!r.def.horn;
+    }
     if (Array.isArray(m.b) && this.mode === 'race' && this.mp && !this.isHost) {
       for (const e of m.b) {
         const rb = this.remotes.get(e[0]);
@@ -546,6 +552,7 @@ export class Game {
       r2(B.pos.x), r2(B.pos.y), r2(B.pos.z), r4(B.quat.x), r4(B.quat.y), r4(B.quat.z), r4(B.quat.w),
       r2(B.vel.x), r2(B.vel.y), r2(B.vel.z), r2(B.steer), r2(B.throttle), B.boosting ? 1 : 0,
       r ? Math.round(r.progress * 1000) / 1000 : 0, r && this.race ? this.race.lapOf(r) : 0, r && r.finished ? 1 : 0, r && r.finished ? r2(r.finishTime) : 0,
+      x.hornWanted ? 1 : 0, // [17] the yacht's horn is sounding
     ];
   }
 
@@ -660,7 +667,28 @@ export class Game {
     this.sendState();
     this.updateLabels();
     this.updateSound();
+    this.updateHorns();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Yacht horns: ours while H is held, and other players' (quieter the farther away they are). */
+  updateHorns() {
+    const cam = this.camera.position;
+    const run = (b, on, vol) => {
+      if (on && !b.hornVoice) {
+        b.hornVoice = this.sound.hornStart(vol);
+        b.hornSince = this.clock;
+      } else if (b.hornVoice) {
+        if (on) b.hornVoice.setVol(vol);
+        else if (this.clock - b.hornSince > 0.8) { b.hornVoice.stop(); b.hornVoice = null; } // even a quick tap gives a proper blast
+      }
+    };
+    const p = this.player;
+    if (p) run(p, this.playing && !!p.hornWanted, 1);
+    for (const r of this.remotes.values()) {
+      const d = r.model.position.distanceTo(cam);
+      run(r, !!r.hornWanted && r.model.visible && d < 1500, Math.min(1, 1.15 / (1 + d / 70)));
+    }
   }
 
   handleKeys() {
@@ -678,6 +706,7 @@ export class Game {
       p.body.throttle = blocked ? 0 : input.throttle;
       p.body.steer = blocked ? 0 : input.steer;
       p.body.boostWanted = !blocked && input.nitro;
+      p.hornWanted = !blocked && input.horn && !!p.def.horn;
     }
     const race = this.race;
     const started = race ? race.started : true;

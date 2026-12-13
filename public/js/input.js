@@ -12,12 +12,13 @@ const touch = {
   steering: false, throttling: false,
   nitro: false,                // a boost was asked for with a tap
   nitroSeen: false,            // ...and the boat has started boosting since
+  horn: false,                 // the H button is held (yacht)
 };
 let nitroBtn = null, nitroLevel = 100, nitroShown = -1, nitroState = '';
 const sticks = [];
 const NITRO_MIN = 12; // the boat needs this much nitro to start a boost (see physics.js)
 
-export const input = { throttle: 0, steer: 0, nitro: false, analog: false };
+export const input = { throttle: 0, steer: 0, nitro: false, analog: false, horn: false };
 
 const typing = (e) => {
   const t = e.target;
@@ -50,7 +51,7 @@ function approach(v, target, rate, dt) {
 const clamp1 = (v) => Math.max(-1, Math.min(1, v));
 
 export function pollInput(dt) {
-  let th = 0, st = 0, nitro = false, analog = false;
+  let th = 0, st = 0, nitro = false, analog = false, horn = keys.has('KeyH') || touch.horn;
   if (keys.has('KeyW') || keys.has('ArrowUp')) th += 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) th -= 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) st -= 1;
@@ -64,6 +65,7 @@ export function pollInput(dt) {
     const rt = (p.buttons[7] && p.buttons[7].value) || 0, lt = (p.buttons[6] && p.buttons[6].value) || 0;
     if (rt > 0.05 || lt > 0.05) th = rt - lt;
     if ((p.buttons[0] && p.buttons[0].pressed) || (p.buttons[5] && p.buttons[5].pressed)) nitro = true;
+    if (p.buttons[1] && p.buttons[1].pressed) horn = true;
     const now = p.buttons.map((b) => b.pressed);
     if (now[9] && !padPrev[9]) pressed.add('Escape');
     if (now[3] && !padPrev[3]) pressed.add('KeyR');
@@ -84,6 +86,7 @@ export function pollInput(dt) {
   input.throttle = approach(input.throttle, th, thRate, dt);
   input.nitro = nitro;
   input.analog = analog;
+  input.horn = horn;
 }
 
 /* ------------------------------------------------------------------ thumb sticks */
@@ -220,9 +223,21 @@ export function setupTouch(root, onMode) {
   nitroBtn.addEventListener('contextmenu', (e) => e.preventDefault());
   showNitro();
 
+  // yacht horn: sounds for as long as the button is held
+  const hornBtn = root.querySelector('#t-horn');
+  const hornUp = () => { touch.horn = false; hornBtn.classList.remove('on'); };
+  hornBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { hornBtn.setPointerCapture(e.pointerId); } catch { /* not needed */ }
+    touch.horn = true;
+    hornBtn.classList.add('on');
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) hornBtn.addEventListener(t, hornUp);
+  hornBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
   // no pinch-zoom (iOS ignores user-scalable=no), and no scrolling, magnifier or double-tap zoom on the sticks
   for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
-  for (const el of [...root.querySelectorAll('.t-zone'), nitroBtn]) el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  for (const el of [...root.querySelectorAll('.t-zone'), nitroBtn, hornBtn]) el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 
   let on = matchMedia('(pointer: coarse)').matches;
   const set = (v) => {
@@ -243,5 +258,6 @@ export function resetTouch() {
   for (const s of sticks) s.up();
   touch.steer = touch.throttle = 0;
   touch.steering = touch.throttling = false;
+  touch.horn = false;
   setNitro(false);
 }

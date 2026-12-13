@@ -42,7 +42,7 @@ export const BOATS = [
     // a real-size 50 m superyacht: slow, no nitro, free roam only, and the owner gives it a name
     id: 'yacht', name: 'YACHT', tag: 'Just pure luxury', price: 50000, model: 'yacht',
     top: 9.5, accel: 1.1, turn: 0.2, grip: 1.0, nitro: 0, mass: 380000, length: 50, width: 9.3, height: 6,
-    freeOnly: true, named: true,
+    freeOnly: true, named: true, horn: true, // hold H (or the phone's H button) for the ship's horn
     // displacement hull: floats with the waterline at the model origin, almost no planing lift, heavy steering
     hullY: -1.0, hullDepth: 2.8, liftMul: 0.12, yawResp: 1.2, labelY: 19,
     colors: { main: '#f7f6f1', accent: '#1b2230', trim: '#f3f1eb' },
