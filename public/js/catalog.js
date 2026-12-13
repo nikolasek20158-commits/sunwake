@@ -38,6 +38,15 @@ export const BOATS = [
     top: 50, accel: 15, turn: 1.2, grip: 1.15, nitro: 1.4, mass: 980, length: 6.4, width: 2.9, height: 1.0,
     colors: { main: '#14d8c4', accent: '#0d1220', trim: '#f4f1ea' },
   },
+  {
+    // a real-size 50 m superyacht: slow, no nitro, free roam only, and the owner gives it a name
+    id: 'yacht', name: 'YACHT', tag: 'Just pure luxury', price: 50000, model: 'yacht',
+    top: 9.5, accel: 1.1, turn: 0.2, grip: 1.0, nitro: 0, mass: 380000, length: 50, width: 9.3, height: 6,
+    freeOnly: true, named: true,
+    // displacement hull: floats with the waterline at the model origin, almost no planing lift, heavy steering
+    hullY: -1.0, hullDepth: 2.8, liftMul: 0.12, yawResp: 1.2, labelY: 19,
+    colors: { main: '#f7f6f1', accent: '#1b2230', trim: '#f3f1eb' },
+  },
 ];
 export const BOAT_BY_ID = Object.fromEntries(BOATS.map((b) => [b.id, b]));
 
@@ -70,6 +79,45 @@ export function rewardFor(difficulty, place, laps) {
 
 export function validUsername(n) {
   return typeof n === 'string' && /^[A-Za-z0-9_]{3,16}$/.test(n);
+}
+
+/** Boat used for races: free-roam-only boats (the yacht) sit races out, so the best other owned boat races instead. */
+export function raceBoatOf(boat, owned = []) {
+  const def = BOAT_BY_ID[boat];
+  if (def && !def.freeOnly) return boat;
+  let best = 'skipper';
+  for (const b of BOATS) if (!b.freeOnly && owned.includes(b.id) && b.price >= BOAT_BY_ID[best].price) best = b.id;
+  return best;
+}
+
+/* ---- yacht name: shown on both sides of the hull and on the transom */
+export const YACHT_NAME_MAX = 12;
+export const YACHT_STYLES = [
+  { id: 'classic', name: 'CLASSIC' },
+  { id: 'script', name: 'SCRIPT' },
+  { id: 'modern', name: 'MODERN' },
+  { id: 'elegant', name: 'ELEGANT' },
+  { id: 'bold', name: 'BOLD' },
+  { id: 'future', name: 'FUTURE' },
+];
+export const YACHT_COLORS = [
+  { id: 'chrome', name: 'CHROME', hex: '#c9ced6' },
+  { id: 'gold', name: 'GOLD', hex: '#d4a94e' },
+  { id: 'black', name: 'BLACK', hex: '#16191f' },
+  { id: 'navy', name: 'NAVY', hex: '#1c2f5c' },
+];
+export function cleanYachtName(s) {
+  if (typeof s !== 'string') return '';
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '') // é -> e, č -> c
+    .replace(/[^A-Za-z0-9 .'&-]/g, '').replace(/\s+/g, ' ').trim().slice(0, YACHT_NAME_MAX).trim();
+}
+/** A valid {name, style, color} for a yacht (fills in defaults, falls back to the owner's name). */
+export function cleanYacht(y, owner = '') {
+  const o = y && typeof y === 'object' ? y : {};
+  const name = cleanYachtName(o.name) || cleanYachtName(owner) || 'SUNWAKE';
+  const style = YACHT_STYLES.some((s) => s.id === o.style) ? o.style : 'classic';
+  const color = YACHT_COLORS.some((c) => c.id === o.color) ? o.color : 'chrome';
+  return { name, style, color };
 }
 
 export function stuntCash(air, flips) {

@@ -1,6 +1,8 @@
 // Procedural low-poly models: boats, palms, rocks, buoys, gates, ramps, lighthouse...
 import * as THREE from 'three';
 import { mulberry32, lerp, smoothstep } from './util.js';
+import { buildYacht } from './yacht.js';
+export { renameYacht } from './yacht.js';
 
 /* ------------------------------------------------------------ geometry helpers */
 
@@ -1046,6 +1048,11 @@ function nameplate(g, text, color, x, y, z, w, ry = 0, rx = 0) {
 /* ---------- the six boats */
 
 const BUILDERS = {
+  // the 50 m superyacht lives in yacht.js; it borrows the shared helpers from here
+  yacht(def, m, fx, opts) {
+    const kit = { part, rbox, tubeGeo, gridGeo, fanGeo, finGeo, lamp, ladder, cleat, hatch, detailGroup, upholsteryTex, env: () => boatEnv };
+    return buildYacht(def, m, fx, kit, opts);
+  },
   runabout(def, m, fx) {
     const g = new THREE.Group();
     const L = def.length, W = def.width;
@@ -1606,17 +1613,18 @@ const FOOTPRINT = {
   offshore: [[0, 0.05, 3.25, 1.2]],
   hydro: [[0, 1.0, 2.1, 1.1], [-1.12, -1.25, 1.65, 0.4], [1.12, -1.25, 1.65, 0.4]],
   hover: [[0, 0, 3.15, 1.15], [-1.33, 0.4, 2.3, 0.26], [1.33, 0.4, 2.3, 0.26]],
+  yacht: [[0, 1.6, 22.8, 4.3]],
 };
 const DETAIL_DIST2 = 65 * 65; // detail parts are hidden on boats farther away than this (metres, squared)
 
-export function createBoatModel(def, { paint = null, number = 7, hi = boatHi } = {}) {
+export function createBoatModel(def, { paint = null, number = 7, hi = boatHi, yacht = null } = {}) {
   const m = boatMaterials(def.colors, paint, hi, FINISH[def.model]);
   m.hi = hi;
   m.num = decalMat(numberTexture(number));
   m.text = decalMat(textDecalTex('SUNWAKE'), def.colors.accent);
-  const fx = { props: [], halos: [] };
+  const fx = { props: [], halos: [], spin: [] };
   const build = BUILDERS[def.model] || BUILDERS.runabout;
-  const res = build(def, m, fx);
+  const res = build(def, m, fx, { yacht });
   const root = new THREE.Group();
   const baked = bake(res.group);
   root.add(baked);
@@ -1624,6 +1632,9 @@ export function createBoatModel(def, { paint = null, number = 7, hi = boatHi } =
     mats: m, jets: res.jets, def, glow: !!res.glow, neon: res.neon || null, props: fx.props, halos: fx.halos, jetLevel: 0.3,
     hi, detail: baked.userData.detail || null, brakeK: 0.25, footprint: FOOTPRINT[def.model] || FOOTPRINT.runabout,
     waterGlow: res.waterGlow ? new THREE.Color(res.waterGlow) : null, // colour the water glows under the boat
+    spin: fx.spin, // radar arrays that turn all the time
+    nameplate: res.nameplate || null, // the yacht's name, which can be repainted live
+    detailDist2: res.detailDist2 || DETAIL_DIST2,
   };
   return root;
 }
@@ -1640,7 +1651,8 @@ export function animateBoat(model, dt, body, camPos = null) {
   const u = model.userData;
   if (!u || !body) return;
   const th = Math.min(1, Math.abs(body.throttle || 0));
-  if (u.detail && camPos) u.detail.visible = model.position.distanceToSquared(camPos) < DETAIL_DIST2;
+  if (u.detail && camPos) u.detail.visible = model.position.distanceToSquared(camPos) < u.detailDist2;
+  if (u.spin && u.spin.length && (!u.detail || u.detail.visible)) for (const s of u.spin) s.rotation.y += dt * s.userData.rate;
   if (u.mats.brake) {
     const target = (body.throttle || 0) < -0.1 ? 1 : 0.25;
     u.brakeK += (target - u.brakeK) * Math.min(1, dt * 14);

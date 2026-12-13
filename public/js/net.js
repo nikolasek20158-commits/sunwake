@@ -1,7 +1,7 @@
 // Connection to the SUNWAKE server (WebSocket) + an offline stand-in that keeps a profile in this browser.
 import {
   BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, START_MONEY, COIN_VALUE, MIN_LAP_SECONDS,
-  rewardFor, validUsername, stuntCash,
+  rewardFor, validUsername, stuntCash, raceBoatOf, cleanYacht, cleanYachtName, YACHT_STYLES, YACHT_COLORS,
 } from './catalog.js';
 
 export class Net {
@@ -166,7 +166,7 @@ class LocalBackend {
   save() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.db)); } catch { /* storage full */ } }
   fail(msg) { throw new Error(msg); }
   me() { return this.db.users[this.key]; }
-  profile(u = this.me()) { return { name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number }; }
+  profile(u = this.me()) { return { name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number, yacht: u.yacht || null }; }
   auth(key) {
     this.key = key;
     const token = 'local:' + key;
@@ -208,6 +208,17 @@ class LocalBackend {
         u.money -= def.price;
         u.boats.push(m.boat);
         u.boat = m.boat;
+        if (def.named && !u.yacht) u.yacht = cleanYacht(null, u.name);
+        this.save();
+        return { profile: this.profile() };
+      },
+      nameYacht: () => {
+        const u = this.me();
+        if (!u.boats.includes('yacht')) this.fail('Buy the YACHT first');
+        const name = cleanYachtName(m.name);
+        if (!name) this.fail('Type a name for your yacht');
+        if (!YACHT_STYLES.some((s) => s.id === m.style) || !YACHT_COLORS.some((s) => s.id === m.color)) this.fail('Unknown lettering');
+        u.yacht = { name, style: m.style, color: m.color };
         this.save();
         return { profile: this.profile() };
       },
@@ -242,7 +253,8 @@ class LocalBackend {
         if (typeof m.bestLap === 'number' && m.bestLap >= MIN_LAP_SECONDS) {
           const ex = this.db.laps.find((e) => e.name === u.name);
           if (!ex || m.bestLap < ex.time) {
-            if (ex) { ex.time = m.bestLap; ex.boat = u.boat; } else this.db.laps.push({ name: u.name, time: m.bestLap, boat: u.boat });
+            const boat = raceBoatOf(u.boat, u.boats);
+            if (ex) { ex.time = m.bestLap; ex.boat = boat; } else this.db.laps.push({ name: u.name, time: m.bestLap, boat });
             this.db.laps.sort((a, b) => a.time - b.time);
             this.db.laps.length = Math.min(this.db.laps.length, 25);
             record = true;

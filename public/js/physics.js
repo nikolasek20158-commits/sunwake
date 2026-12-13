@@ -52,13 +52,33 @@ export class BoatBody {
     this.dragMul = 1;
     this.grip = def.grip;
     this.radius = W * 0.5;
-    this.circleZ = [-L * 0.32, 0, L * 0.32];
+    // collision circles along the keel line; long hulls (the yacht) get more of them, narrowing towards the bow
+    if (L / W < 3.5) {
+      this.circleZ = [-L * 0.32, 0, L * 0.32];
+      this.circleR = [W * 0.5, W * 0.5, W * 0.5];
+    } else {
+      const n = Math.max(5, Math.round(L / (W * 0.6)));
+      this.circleZ = [];
+      this.circleR = [];
+      for (let i = 0; i < n; i++) {
+        const z = L * (-0.43 + (0.87 * i) / (n - 1));
+        const u = Math.max(0, (-z / (L * 0.5) - 0.1) / 0.9);
+        this.circleZ.push(z);
+        this.circleR.push(W * 0.5 * Math.max(0.3, Math.pow(Math.max(0, 1 - Math.pow(u, 2.2)), 0.75)));
+      }
+    }
+    this.reach = Math.max(...this.circleZ.map((z, i) => Math.abs(z) + this.circleR[i]));
     const thrust = (this.thrust = def.accel * m);
     this.cDrag = (m * (def.accel - LIN * def.top - AIR * def.top * def.top)) / (def.top * def.top);
     this.boostThrust = thrust * 0.6 * def.nitro;
+    this.canBoost = def.nitro > 0;
+    // per-boat hull tuning (big displacement hulls float deeper, barely plane and turn slowly)
+    this.hullDepth = def.hullDepth || HULL_DEPTH;
+    this.liftMul = def.liftMul ?? 1;
+    this.yawResp = def.yawResp || YAW_RESP;
     // buoyancy points: 4 rows x 3 columns under the hull
     const hull = [];
-    const yb = -0.32 * H;
+    const yb = def.hullY ?? -0.32 * H;
     for (const z of [-L * 0.42, -L * 0.15, L * 0.12, L * 0.4]) {
       for (const x of [-W * 0.38, 0, W * 0.38]) {
         hull.push({ p: new THREE.Vector3(x, yb + (z < -L * 0.3 ? 0.1 : 0), z), w: x === 0 ? 1.2 : 0.9, lift: z < 0 ? 1.3 : 0.7 });
@@ -74,6 +94,13 @@ export class BoatBody {
       new THREE.Vector3(-W * 0.48, 0.45 * H, L * 0.42), new THREE.Vector3(W * 0.48, 0.45 * H, L * 0.42),
       new THREE.Vector3(0, 0.95 * H, L * 0.2),
     ];
+    // long hulls: extra contacts along the sides and the keel so islands can't slip between the rows
+    if (L > 12) {
+      for (const k of [-0.3, -0.15, 0, 0.15, 0.3]) {
+        const hw = W * 0.45 * (k < -0.2 ? 0.7 : 1);
+        this.contacts.push(new THREE.Vector3(-hw, 0.3, L * k), new THREE.Vector3(hw, 0.3, L * k), new THREE.Vector3(0, yb - 0.6, L * k));
+      }
+    }
     this.jetLocal = new THREE.Vector3(0, yb + 0.05, L * 0.46);
     // controls
     this.throttle = 0;
@@ -143,13 +170,13 @@ export class BoatBody {
       sampleWater(P.x, P.z, t, ws);
       const depth = ws.h - P.y;
       if (depth <= 0) continue;
-      const sub = Math.min(depth / HULL_DEPTH, 1);
+      const sub = Math.min(depth / this.hullDepth, 1);
       const touch = Math.min(1, depth / 0.06);
       const wt = hp.w;
       vp.crossVectors(w, r).add(vel);
       // vertical: buoyancy + damping relative to the moving water surface
       f.set(0, BUOY * m * G * wt * sub - VDAMP * m * wt * touch * (vp.y - ws.dhdt), 0);
-      if (liftK > 0) f.addScaledVector(up, LIFT * m * G * wt * liftK * touch * hp.lift);
+      if (liftK > 0) f.addScaledVector(up, LIFT * this.liftMul * m * G * wt * liftK * touch * hp.lift);
       F.add(f);
       T.add(tmp.crossVectors(r, f));
       // sideways resistance (applied at hull height of the centre of mass -> no tipping)
@@ -177,7 +204,7 @@ export class BoatBody {
     sampleWater(P.x, P.z, t, ws);
     const jetIn = clamp((ws.h - P.y + 0.3) / 0.4, 0, 1);
     this.jetIn = jetIn;
-    if (this.boostWanted && this.nitro > (this.boosting ? 0 : 12) && !this.frozen) this.boosting = true;
+    if (this.canBoost && this.boostWanted && this.nitro > (this.boosting ? 0 : 12) && !this.frozen) this.boosting = true;
     else if (!this.boostWanted || this.nitro <= 0) this.boosting = false;
     const th = this.frozen ? 0 : this.throttle;
     let thrust = th >= 0 ? th * this.thrust : th * this.thrust * (vF > 1 ? 0.9 : 0.45);
@@ -194,7 +221,7 @@ export class BoatBody {
     const maxRate = def.turn * (0.45 + 0.95 * vRel) * (1 - 0.33 * Math.min(vFa / def.top, 1.2));
     const target = -this.steer * maxRate * (vF < -0.5 ? -1 : 1);
     const yawRate = w.dot(up);
-    T.addScaledVector(up, this.I.y * YAW_RESP * (target - yawRate) * c);
+    T.addScaledVector(up, this.I.y * this.yawResp * (target - yawRate) * c);
     // lean into the turn (right turn => right side down)
     T.addScaledVector(fwd, -yawRate * BANK * m * Math.min(vFa / 15, 1) * c);
     // stay upright in the water
@@ -214,7 +241,7 @@ export class BoatBody {
 
     // ---- ground and ramp contacts
     let grounded = 0;
-    if (world && world.nearSolid(pos.x, pos.z)) {
+    if (world && world.nearSolid(pos.x, pos.z, this.reach)) {
       const share = m / 6;
       for (const cp of this.contacts) {
         r.copy(cp).applyQuaternion(q);
@@ -287,6 +314,8 @@ export class BoatBody {
 
 const ca = new THREE.Vector3(), cb = new THREE.Vector3(), rel = new THREE.Vector3();
 
+const NEAR = 2.5; // extra margin for the quick distance checks
+
 function circleCenter(body, i, out) {
   return out.set(0, 0, body.circleZ[i]).applyQuaternion(body.quat).add(body.pos);
 }
@@ -304,12 +333,12 @@ export function collideStatic(body, list) {
   let hit = 0;
   for (const s of list) {
     const dx0 = body.pos.x - s.x, dz0 = body.pos.z - s.z;
-    if (dx0 * dx0 + dz0 * dz0 > (s.r + 6) ** 2) continue;
-    for (let i = 0; i < 3; i++) {
+    if (dx0 * dx0 + dz0 * dz0 > (s.r + body.reach + NEAR) ** 2) continue;
+    for (let i = 0; i < body.circleZ.length; i++) {
       circleCenter(body, i, ca);
       const dx = ca.x - s.x, dz = ca.z - s.z;
       const d = Math.hypot(dx, dz);
-      const pen = body.radius + s.r - d;
+      const pen = body.circleR[i] + s.r - d;
       if (pen <= 0 || d < 1e-4) continue;
       const nx = dx / d, nz = dz / d;
       body.pos.x += nx * pen;
@@ -334,13 +363,14 @@ export function collideStatic(body, list) {
 /** Boat vs boat. If `bIsGhost` the other boat is remote/kinematic and only `a` is moved. */
 export function collideBoats(a, b, bIsGhost = false) {
   const dx0 = a.pos.x - b.pos.x, dz0 = a.pos.z - b.pos.z;
-  if (dx0 * dx0 + dz0 * dz0 > 100 || Math.abs(a.pos.y - b.pos.y) > 3) return 0;
+  const lim = a.reach + b.reach + NEAR;
+  if (dx0 * dx0 + dz0 * dz0 > lim * lim || Math.abs(a.pos.y - b.pos.y) > 3) return 0;
   let best = 0, bi = 0, bj = 0;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < a.circleZ.length; i++) {
     circleCenter(a, i, ca);
-    for (let j = 0; j < 3; j++) {
+    for (let j = 0; j < b.circleZ.length; j++) {
       circleCenter(b, j, cb);
-      const pen = a.radius + b.radius - Math.hypot(ca.x - cb.x, ca.z - cb.z);
+      const pen = a.circleR[i] + b.circleR[j] - Math.hypot(ca.x - cb.x, ca.z - cb.z);
       if (pen > best) { best = pen; bi = i; bj = j; }
     }
   }
@@ -351,7 +381,8 @@ export function collideBoats(a, b, bIsGhost = false) {
   const d = Math.hypot(nx, nz) || 1;
   nx /= d; nz /= d;
   const ma = a.mass, mb = b.mass;
-  const sa = bIsGhost ? 0.5 : mb / (ma + mb);
+  // the lighter boat gets pushed out (a remote boat is moved on its own player's screen the same way)
+  const sa = mb / (ma + mb);
   a.pos.x += nx * best * sa;
   a.pos.z += nz * best * sa;
   if (!bIsGhost) { b.pos.x -= nx * best * (1 - sa); b.pos.z -= nz * best * (1 - sa); }
@@ -370,15 +401,15 @@ export function collideBoats(a, b, bIsGhost = false) {
 export function collideBuoys(body, world, scratch) {
   const b = world.buoys;
   if (!b) return 0;
-  const near = world.nearbyBuoys(body.pos.x, body.pos.z, scratch);
+  const near = world.nearbyBuoys(body.pos.x, body.pos.z, scratch, body.reach + 1);
   let hit = 0;
   for (const i of near) {
     const bx = b.ax[i] + b.ox[i], bz = b.az[i] + b.oz[i];
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < body.circleZ.length; k++) {
       circleCenter(body, k, ca);
       const dx = bx - ca.x, dz = bz - ca.z;
       const d = Math.hypot(dx, dz);
-      const pen = body.radius + 0.55 - d;
+      const pen = body.circleR[k] + 0.55 - d;
       if (pen <= 0 || d < 1e-4) continue;
       const nx = dx / d, nz = dz / d;
       b.ox[i] += nx * pen;

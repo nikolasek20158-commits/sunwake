@@ -365,7 +365,7 @@ export class Water {
       const l = Math.hypot(_fwd.x, _fwd.z) || 1;
       const fx = _fwd.x / l, fz = _fwd.z / l; // forward; right is (-fz, fx)
       const sp = Math.hypot(B.vel.x, B.vel.z);
-      const depth = waterHeight(M.position.x, M.position.z, t) - (M.position.y - 0.32 * def.height);
+      const depth = waterHeight(M.position.x, M.position.z, t) - (M.position.y + (def.hullY ?? -0.32 * def.height));
       const sub = Math.min(1, Math.max(0, (depth + 0.15) / 0.45)); // 0 while flying off a ramp
       const g = M.userData.waterGlow;
       const prints = M.userData.footprint || [[0, 0, def.length * 0.5, def.width * 0.5]];

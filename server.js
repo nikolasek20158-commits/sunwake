@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, START_MONEY, COIN_VALUE, MAX_ROOM,
   MP_REWARDS, MP_DNF_REWARD, MIN_LAP_SECONDS, BOT_NAMES, rewardFor, validUsername, stuntCash,
+  raceBoatOf, cleanYacht, cleanYachtName, YACHT_STYLES, YACHT_COLORS,
 } from './public/js/catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -165,6 +166,7 @@ function backupBody(key) {
     user: {
       name: u.name, salt: u.salt, hash: u.hash, tokens: u.tokens, money: u.money, boats: u.boats, boat: u.boat,
       paints: u.paints, friends: u.friends, inReq: u.inReq, outReq: u.outReq, stats: u.stats, number: u.number, created: u.created,
+      yacht: u.yacht || null,
     },
     lap: lap ? { time: lap.time, boat: lap.boat } : null,
   };
@@ -229,6 +231,7 @@ function cleanUser(B) {
     stats: { races: n(st.races), wins: n(st.wins), podiums: n(st.podiums), coins: n(st.coins), earned: n(st.earned) },
     number: Number.isInteger(B.number) && B.number >= 1 && B.number <= 99 ? B.number : 1,
     created: B.created,
+    yacht: boats.includes('yacht') ? cleanYacht(B.yacht, B.name) : null,
   };
 }
 
@@ -299,6 +302,7 @@ function newUser(name, password) {
 function profileOf(u) {
   return {
     name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number,
+    yacht: u.yacht || null,
     admin: ADMINS.has(u.name.toLowerCase()),
   };
 }
@@ -512,7 +516,8 @@ function recordLap(u, lap) {
   const list = (db.laps.coral ||= []);
   const ex = list.find((e) => e.name === u.name);
   if (ex && ex.time <= lap) return false;
-  if (ex) { ex.time = lap; ex.boat = u.boat; } else list.push({ name: u.name, time: lap, boat: u.boat });
+  const boat = raceBoatOf(u.boat, u.boats); // the yacht sits races out
+  if (ex) { ex.time = lap; ex.boat = boat; } else list.push({ name: u.name, time: lap, boat });
   list.sort((x, y) => x.time - y.time);
   if (list.length > 25) list.length = 25;
   return list.findIndex((e) => e.name === u.name) < 10;
@@ -544,7 +549,11 @@ function roomInfo(r) {
     host: db.users[r.host] ? db.users[r.host].name : '',
     members: [...r.members].map((k) => {
       const u = db.users[k];
-      return { name: u.name, boat: u.boat, paint: u.paints[u.boat] ?? -1, number: u.number };
+      // in race rooms a free-roam-only boat (the yacht) is swapped for the player's best racing boat
+      const boat = r.mode === 'race' ? raceBoatOf(u.boat, u.boats) : u.boat;
+      const m = { name: u.name, boat, paint: u.paints[boat] ?? -1, number: u.number };
+      if (boat === 'yacht' && u.yacht) m.yacht = u.yacht;
+      return m;
     }),
   };
 }
@@ -735,7 +744,21 @@ const handlers = {
     u.money -= def.price;
     u.boats.push(boat);
     u.boat = boat;
+    if (def.named && !u.yacht) u.yacht = cleanYacht(null, u.name); // named after the owner until they pick a name
     save();
+    if (c.room) broadcastRoom(c.room, { t: 'room', room: roomInfo(c.room) });
+    return { profile: profileOf(u) };
+  },
+  nameYacht(c, { name, style, color }) {
+    const u = me(c);
+    if (!u.boats.includes('yacht')) fail('Buy the YACHT first');
+    const clean = cleanYachtName(name);
+    if (!clean) fail('Type a name for your yacht');
+    if (!YACHT_STYLES.some((s) => s.id === style)) fail('Unknown lettering style');
+    if (!YACHT_COLORS.some((s) => s.id === color)) fail('Unknown lettering colour');
+    u.yacht = { name: clean, style, color };
+    save();
+    if (c.room) broadcastRoom(c.room, { t: 'room', room: roomInfo(c.room) });
     return { profile: profileOf(u) };
   },
   select(c, { boat }) {

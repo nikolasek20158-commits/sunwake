@@ -14,6 +14,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <!-- lettering styles for the yacht's name (only downloaded once they are used) -->
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Great+Vibes&family=Montserrat:wght@600&family=Orbitron:wght@700&family=Playfair+Display:ital,wght@1,700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
@@ -146,6 +148,7 @@
       </div>
       <div class="stats" id="gar-stats"></div>
       <div class="opt"><span class="lbl">PAINT</span><div class="swatches" id="gar-paints"></div></div>
+      <button class="ghost yname-open hidden" id="gar-yname" type="button">✎ NAME &amp; LETTERING</button>
       <p class="hint" id="gar-hint"></p>
       <button class="cta" id="gar-action" type="button"><span id="gar-action-text">SELECTED</span><i>»</i></button>
     </div>
@@ -308,6 +311,29 @@
     </div>
     <ul class="list" id="adm-players"></ul>
     <p class="hint">Double-tap <b>P</b> (or tap <b>ADMIN</b> in the main menu) to open or close. Negative amounts take money away.</p>
+  </div>
+
+  <!-- ================= NAME YOUR YACHT ================= -->
+  <div id="yname" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="yname-title">
+    <form class="modal-box" id="yname-form" autocomplete="off" novalidate>
+      <div class="eyebrow"><svg class="ic"><use href="#i-anchor"/></svg>JUST PURE LUXURY</div>
+      <h2 class="title" id="yname-title">NAME YOUR YACHT</h2>
+      <p class="desc">Your name goes on both sides of the hull and on the back, between the stairs. Pick the lettering you like.</p>
+      <div class="yname-prev" id="yname-prev" aria-hidden="true"><span id="yname-prev-text"></span></div>
+      <label class="field yname-field">
+        <span>NAME <em id="yname-count">0/12</em></span>
+        <input id="yname-input" maxlength="12" spellcheck="false" autocapitalize="words" placeholder="e.g. Niki">
+      </label>
+      <span class="lbl">LETTERING</span>
+      <div class="yname-styles" id="yname-styles"></div>
+      <span class="lbl">FINISH</span>
+      <div class="yname-colors" id="yname-colors"></div>
+      <p class="error" id="yname-err"></p>
+      <div class="row">
+        <button class="cta small" type="submit" id="yname-save"><span>PAINT IT ON</span><i>»</i></button>
+        <button class="ghost" type="button" id="yname-later">LATER</button>
+      </div>
+    </form>
   </div>
 
   <div id="toasts"></div>

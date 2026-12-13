@@ -10,6 +10,8 @@ import { setupTouch, press, resetTouch } from './input.js';
 import { RACE_MAP } from './maps.js';
 import { showScreen, setHidden, toast, seg, icon, MEDAL_COLORS, miniBtn, invitePopup } from './ui.js';
 import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, MAX_ROOM, rewardFor, validUsername } from './catalog.js';
+import { YACHT_NAME_MAX, YACHT_STYLES, YACHT_COLORS, cleanYachtName, raceBoatOf } from './catalog.js';
+import { YACHT_FONTS, inkCss, yachtText } from './yacht.js';
 import { fmtMoney, fmtTime, ordinal, clamp, el } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -112,7 +114,7 @@ function setConn(ok, text) {
 
 function menuBackdrop(shift = 0.3) {
   const p = app.profile;
-  game.showcase(p.boat, paintOf(p.boat), p.number, RACE_MAP);
+  game.showcase(p.boat, paintOf(p.boat), p.number, RACE_MAP, p.yacht);
   game.setViewShift(shift);
 }
 
@@ -129,6 +131,7 @@ app.setMoney = (m) => {
 };
 app.onEscape = () => {
   if (app.chatOpen) return;
+  if (app.yn) { closeYachtNamer(false); return; }
   if (!$('admin').classList.contains('hidden')) { toggleAdmin(false); return; }
   if (app.screen === 'play') { if (app.pauseOpen) closePause(); else openPause(); }
   else if (app.screen === 'race' || app.screen === 'garage' || app.screen === 'friends') goMenu();
@@ -365,7 +368,7 @@ function renderMenu() {
   const p = app.profile;
   if (!p) return;
   $('menu-career').textContent = `CAREER · ${p.stats.wins} WIN${p.stats.wins === 1 ? '' : 'S'} · ${p.stats.races} RACE${p.stats.races === 1 ? '' : 'S'}`;
-  $('menu-boat').textContent = BOAT_BY_ID[p.boat].name;
+  $('menu-boat').textContent = BOAT_BY_ID[p.boat].name + (BOAT_BY_ID[p.boat].named && p.yacht ? ' · ' + yachtText(p.yacht) : '');
   const n = app.friends.incoming.length;
   $('menu-badge').textContent = n;
   setHidden('menu-badge', n === 0);
@@ -475,10 +478,12 @@ function renderRaceSetup() {
   const d = DIFFICULTIES[s.difficulty];
   const botBoats = [...new Set(d.boats)].map((b) => BOAT_BY_ID[b]);
   const fastest = botBoats.reduce((a, b) => (b.top > a.top ? b : a));
-  const mine = BOAT_BY_ID[p.boat];
-  $('race-tip').textContent = mine.top < fastest.top * Math.sqrt(d.skill[1]) - 0.5
+  const mine = BOAT_BY_ID[raceBoatOf(p.boat, p.boats)];
+  // the yacht is for Free Roam only: races use the best other boat you own
+  const swap = BOAT_BY_ID[p.boat].freeOnly ? `Your ${BOAT_BY_ID[p.boat].name} stays in Free Roam, so you race in your ${mine.name}. ` : '';
+  $('race-tip').textContent = swap + (mine.top < fastest.top * Math.sqrt(d.skill[1]) - 0.5
     ? `Bots here drive up to the ${fastest.name}. Your ${mine.name} is slower: grab cash in easier races and buy a faster boat!`
-    : `Bots drive: ${botBoats.map((b) => b.name).join(', ')}. Your ${mine.name} can win this!`;
+    : `Bots drive: ${botBoats.map((b) => b.name).join(', ')}. Your ${mine.name} can win this!`);
 }
 
 async function loadBoard() {
@@ -618,12 +623,12 @@ function renderGarage() {
   const cur = BOAT_BY_ID[p.boat];
   $('gar-owned').textContent = `${p.boats.length}/${BOATS.length}`;
   $('gar-name').textContent = b.name;
-  $('gar-tag').textContent = b.tag + (owned ? '' : ` · ${fmtMoney(b.price)}`);
+  $('gar-tag').textContent = b.tag + (owned ? (b.named && p.yacht ? ` · “${yachtText(p.yacht)}”` : '') : ` · ${fmtMoney(b.price)}`);
   const stats = [
     ['SPEED', b.top / 52, `${Math.round(b.top * 3.6)} KM/H`, b.top > cur.top],
     ['ACCEL', b.accel / 16, `${(b.top / b.accel).toFixed(1)} S`, b.accel > cur.accel],
     ['HANDLING', (b.turn * b.grip) / 1.45, `${Math.round(b.turn * b.grip * 70)}`, b.turn * b.grip > cur.turn * cur.grip + 1e-6],
-    ['NITRO', b.nitro / 1.5, `${Math.round(b.nitro * 100)}%`, b.nitro > cur.nitro],
+    ['NITRO', b.nitro / 1.5, b.nitro ? `${Math.round(b.nitro * 100)}%` : 'NONE', b.nitro > cur.nitro],
   ];
   const box = $('gar-stats');
   box.textContent = '';
@@ -647,28 +652,33 @@ function renderGarage() {
   sw.append(swatch(-1));
   PAINTS.forEach((_, i) => sw.append(swatch(i)));
   const act = $('gar-action'), txt = $('gar-action-text'), hint = $('gar-hint');
+  setHidden('gar-yname', !(owned && b.named));
+  // the yacht cruises Free Roam only (no nitro, no races)
+  const free = b.freeOnly ? ` Free Roam only, no nitro: in races you drive your ${BOAT_BY_ID[raceBoatOf(b.id, p.boats)].name}.` : '';
   if (owned && p.boat === b.id) {
     txt.textContent = 'SELECTED';
     act.disabled = true;
-    hint.textContent = 'This is your boat. Pick a paint job above!';
+    hint.textContent = (b.named ? 'This is your yacht. Change its name and lettering above!' : 'This is your boat. Pick a paint job above!') + free;
   } else if (owned) {
     txt.textContent = 'SELECT BOAT';
     act.disabled = false;
-    hint.textContent = 'You own this boat.';
+    hint.textContent = 'You own this boat.' + free;
   } else {
     txt.textContent = 'BUY · ' + fmtMoney(b.price);
     act.disabled = p.money < b.price;
-    hint.textContent = p.money < b.price
+    hint.textContent = (p.money < b.price
       ? `You need ${fmtMoney(b.price - p.money)} more. Win races and grab coins and stunts in Free Roam!`
-      : 'You can afford this one!';
+      : 'You can afford this one!') + free + (b.named ? ' You get to name it when you buy it.' : '');
   }
-  game.setShowBoat(b.id, paint, p.number);
+  // while the naming panel is open, keep showing the name being typed
+  game.setShowBoat(b.id, paint, p.number, app.yn ? ynValue() : p.yacht);
 }
 
 $('gar-prev').addEventListener('click', () => { app.garageIdx = (app.garageIdx + BOATS.length - 1) % BOATS.length; renderGarage(); });
 $('gar-next').addEventListener('click', () => { app.garageIdx = (app.garageIdx + 1) % BOATS.length; renderGarage(); });
 $('gar-action').addEventListener('click', async () => {
   const b = BOATS[app.garageIdx];
+  let bought = false;
   try {
     if (app.profile.boats.includes(b.id)) {
       app.profile = (await net.request('select', { boat: b.id })).profile;
@@ -677,12 +687,144 @@ $('gar-action').addEventListener('click', async () => {
       app.profile = (await net.request('buy', { boat: b.id })).profile;
       sound.play('cash');
       toast(`You bought the ${b.name}!`, 'money');
+      bought = true;
     }
     updateTopbar();
     renderGarage();
+    if (bought && b.named) openYachtNamer(true); // a brand-new yacht: ask what it should be called
   } catch (e) {
     toast(e.message, 'err');
     sound.play('error');
+  }
+});
+
+$('gar-yname').addEventListener('click', () => openYachtNamer(false));
+
+/* ------------------------------------------------------------------ name your yacht */
+
+const ynFont = (style, px) => (YACHT_FONTS[style] || YACHT_FONTS.classic).css.replace('1em', px + 'px');
+/** The name, lettering and finish picked so far (the name may be empty while typing). */
+function ynValue() {
+  const s = app.yn;
+  return { name: cleanYachtName(s.name), style: s.style, color: s.color };
+}
+
+function openYachtNamer(first = false) {
+  const p = app.profile;
+  if (!p || !p.boats.includes('yacht')) return;
+  const y = p.yacht || { name: p.name, style: 'classic', color: 'chrome' };
+  app.yn = { name: y.name, style: y.style, color: y.color };
+  // show the yacht behind the panel, swing the camera round to its stern
+  app.garageIdx = Math.max(0, BOATS.findIndex((b) => b.id === 'yacht'));
+  if (app.screen === 'garage') renderGarage();
+  game.focusShow(true);
+  $('yname-title').textContent = first ? 'NAME YOUR YACHT' : 'RENAME YOUR YACHT';
+  $('yname-later').textContent = first ? 'LATER' : 'CANCEL';
+  $('yname-input').value = y.name;
+  $('yname-err').textContent = '';
+  setHidden('yname', false);
+  document.body.classList.add('yn-open');
+  renderYachtNamer();
+  setTimeout(() => {
+    const i = $('yname-input');
+    if (!app.yn) return;
+    i.focus({ preventScroll: true });
+    i.select();
+  }, 60);
+}
+
+function closeYachtNamer(saved) {
+  if (!app.yn) return;
+  app.yn = null;
+  setHidden('yname', true);
+  document.body.classList.remove('yn-open');
+  $('yname-input').blur();
+  game.focusShow(false);
+  if (!saved && app.profile && app.profile.yacht) game.previewYacht(app.profile.yacht); // put the saved name back
+  if (app.screen === 'garage') renderGarage();
+}
+
+function renderYachtNamer() {
+  if (!app.yn) return;
+  const y = ynValue();
+  const sample = y.name || 'Niki';
+  // the strip of white hull with the name on it
+  const box = $('yname-prev'), span = $('yname-prev-text'), st = YACHT_FONTS[y.style];
+  span.textContent = yachtText({ ...y, name: sample });
+  span.style.font = ynFont(y.style, 46 * st.size);
+  span.style.letterSpacing = st.spacing + 'em';
+  span.style.backgroundImage = inkCss(y.color);
+  span.style.opacity = y.name ? '1' : '.28';
+  const fit = () => {
+    span.style.fontSize = 46 * st.size + 'px';
+    const k = Math.min(1, (box.clientWidth * 0.86) / Math.max(1, span.offsetWidth));
+    span.style.fontSize = 46 * st.size * k + 'px';
+  };
+  fit();
+  if (document.fonts) document.fonts.load(ynFont(y.style, 46), span.textContent).then(() => { if (app.yn) fit(); }).catch(() => {});
+  $('yname-count').textContent = `${y.name.length}/${YACHT_NAME_MAX}`;
+  // lettering buttons show the name in every style
+  const styles = $('yname-styles');
+  if (!styles.children.length) {
+    for (const s of YACHT_STYLES) {
+      styles.append(el('button', { type: 'button', 'data-style': s.id, onclick: () => { app.yn.style = s.id; renderYachtNamer(); } }, [el('b'), el('small', { text: s.name })]));
+    }
+  }
+  for (const btn of styles.children) {
+    const id = btn.dataset.style, fs = YACHT_FONTS[id];
+    const t = yachtText({ name: sample, style: id });
+    const b = btn.firstElementChild;
+    b.textContent = t;
+    b.style.font = ynFont(id, Math.round(Math.max(11, Math.min(22, (22 * 6) / Math.max(6, t.length * (1 + fs.spacing)))) * fs.size));
+    b.style.letterSpacing = fs.spacing + 'em';
+    btn.classList.toggle('on', id === y.style);
+  }
+  const colors = $('yname-colors');
+  if (!colors.children.length) {
+    for (const c of YACHT_COLORS) {
+      colors.append(el('button', { type: 'button', 'data-color': c.id, onclick: () => { app.yn.color = c.id; renderYachtNamer(); } }, [el('i', { style: `background:${inkCss(c.id)}` }), c.name]));
+    }
+  }
+  for (const btn of colors.children) btn.classList.toggle('on', btn.dataset.color === y.color);
+  // and the 3D yacht behind the panel
+  game.previewYacht(y);
+}
+
+$('yname-input').addEventListener('input', (e) => {
+  if (!app.yn) return;
+  const inp = e.target, raw = inp.value;
+  const ok = raw.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 .'&-]/g, '');
+  if (ok !== raw) inp.value = ok;
+  $('yname-err').textContent = ok !== raw ? "Letters A–Z, numbers, spaces and . ' & - only" : '';
+  app.yn.name = ok;
+  renderYachtNamer();
+});
+$('yname-input').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeYachtNamer(false); }
+});
+$('yname-later').addEventListener('click', () => closeYachtNamer(false));
+$('yname-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!app.yn) return;
+  const y = ynValue();
+  if (!y.name) {
+    $('yname-err').textContent = 'Type a name for your yacht';
+    sound.play('error');
+    return;
+  }
+  const btn = $('yname-save');
+  btn.disabled = true;
+  try {
+    app.profile = (await net.request('nameYacht', y)).profile;
+    toast(`Your yacht is now called ${yachtText(app.profile.yacht)}`, 'ok');
+    closeYachtNamer(true);
+    updateTopbar();
+  } catch (err) {
+    $('yname-err').textContent = err.message;
+    sound.play('error');
+  } finally {
+    btn.disabled = false;
   }
 });
 

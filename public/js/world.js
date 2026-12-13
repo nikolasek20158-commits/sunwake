@@ -351,12 +351,13 @@ export class World {
     this.buoys = b;
   }
 
-  nearbyBuoys(x, z, out) {
+  nearbyBuoys(x, z, out, rad = 20) {
     out.length = 0;
     const b = this.buoys;
     if (!b) return out;
     const cx = Math.floor(x / 20), cz = Math.floor(z / 20);
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const k = Math.max(1, Math.ceil(rad / 20));
+    for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j++) {
       const l = b.grid.get(`${cx + i},${cz + j}`);
       if (l) out.push(...l);
     }
@@ -463,13 +464,15 @@ export class World {
   }
 
   /** True when (x, z) is close to an island or ramp (so contact tests are worth doing). */
-  nearSolid(x, z) {
+  /** pad = how far the boat reaches from its centre (big boats touch land from further away). */
+  nearSolid(x, z, pad = 0) {
+    const extra = Math.max(0, pad - 4);
     for (const isl of this.islands) {
-      const lim = isl.maxR + 14;
+      const lim = isl.maxR + 14 + extra;
       const dx = x - isl.x, dz = z - isl.z;
       if (dx * dx + dz * dz < lim * lim) return true;
     }
-    for (const r of this.ramps) if (Math.abs(x - r.cx) < r.rad + 6 && Math.abs(z - r.cz) < r.rad + 6) return true;
+    for (const r of this.ramps) if (Math.abs(x - r.cx) < r.rad + 6 + extra && Math.abs(z - r.cz) < r.rad + 6 + extra) return true;
     return false;
   }
 

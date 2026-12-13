@@ -1,7 +1,7 @@
 // The 3D game: boats, solo races with bots, free roam, multiplayer sync, HUD.
 import * as THREE from 'three';
 import { BoatBody, collideStatic, collideBoats, collideBuoys } from './physics.js';
-import { createBoatModel, repaintBoat, disposeObject, animateBoat, setBoatQuality, boatQualityHi } from './models.js';
+import { createBoatModel, repaintBoat, disposeObject, animateBoat, setBoatQuality, boatQualityHi, renameYacht } from './models.js';
 import { RACE_MAP, FREE_MAP } from './maps.js';
 import { Race } from './race.js';
 import { BotDriver } from './bots.js';
@@ -10,13 +10,14 @@ import { Spray, Wake } from './effects.js';
 import { Minimap } from './minimap.js';
 import { input, pollInput, consume, clearPressed, touchFeedback } from './input.js';
 import { waterHeight, WAVE_PERIOD } from './water.js';
-import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash } from './catalog.js';
+import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash, raceBoatOf } from './catalog.js';
 import { clamp, lerp, fmtTime, fmtMoney, ordinal, mulberry32, el } from './util.js';
 
 const H = 1 / 120;              // physics step (s)
 const INTERP_DELAY = 140;       // ms: remote boats are shown slightly in the past so they move smoothly
 const wrapT = (t) => ((t % WAVE_PERIOD) + WAVE_PERIOD) % WAVE_PERIOD;
 export const paintHex = (i) => (Number.isInteger(i) && i >= 0 && i < PAINTS.length ? PAINTS[i] : null);
+const yachtKey = (y) => (y ? `${y.name}|${y.style}|${y.color}` : '');
 const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 10000) / 10000;
 
@@ -34,8 +35,10 @@ class Boat {
     this.paint = Number.isInteger(o.paint) ? o.paint : -1;
     this.number = o.number ?? 7;
     this.skill = o.skill ?? 1;
+    this.yacht = this.def.named ? o.yacht || null : null; // the name painted on a yacht
+    this.size = Math.max(1, this.def.length / 7.7);       // 1 for speedboats, ~6.5 for the yacht
     this.body = new BoatBody(this.def);
-    this.model = createBoatModel(this.def, { paint: paintHex(this.paint), number: this.number });
+    this.model = createBoatModel(this.def, { paint: paintHex(this.paint), number: this.number, yacht: this.yacht });
     scene.add(this.model);
     this.wake = o.kind === 'show' ? null : new Wake(scene);
     this.color = paintHex(this.paint) || this.def.colors.main;
@@ -68,7 +71,7 @@ class Boat {
   /** Build the model again (after the graphics setting changed), keeping where it is. */
   rebuild() {
     const old = this.model;
-    this.model = createBoatModel(this.def, { paint: paintHex(this.paint), number: this.number });
+    this.model = createBoatModel(this.def, { paint: paintHex(this.paint), number: this.number, yacht: this.yacht });
     this.model.position.copy(old.position);
     this.model.quaternion.copy(old.quaternion);
     this.model.visible = old.visible;
@@ -101,6 +104,7 @@ export class Game {
     this.remotes = new Map();     // boats driven by other players (or by the host's bots)
     this.player = null;
     this.show = null;
+    this.showZoom = 1;            // the menu camera moves in a little while the yacht is being named
     this.race = null;
     this.mp = false;              // multiplayer race / online free-roam room
     this.room = null;
@@ -222,9 +226,10 @@ export class Game {
     this.minimap.setWorld(this.world);
   }
 
-  makePlayer(profile) {
-    const boat = profile.boat;
-    const b = new Boat(this.scene, { id: 'me', name: profile.name, kind: 'player', boat, paint: profile.paints[boat] ?? -1, number: profile.number });
+  /** race: free-roam-only boats (the yacht) stay home and the player's best racing boat is used instead. */
+  makePlayer(profile, race = false) {
+    const boat = race ? raceBoatOf(profile.boat, profile.boats) : profile.boat;
+    const b = new Boat(this.scene, { id: 'me', name: profile.name, kind: 'player', boat, paint: profile.paints[boat] ?? -1, number: profile.number, yacht: profile.yacht });
     b.body.onLand = (air, flips, clean) => this.onLand(b, air, flips, clean);
     this.player = b;
     this.boats.push(b);
@@ -238,25 +243,39 @@ export class Game {
   }
 
   /** Menu background: the chosen boat floating near the start line. */
-  showcase(boat, paint, number, map = null) {
+  showcase(boat, paint, number, map = null, yacht = null) {
     if (this.mode !== 'show' || (map && this.world.map !== map)) {
       this.clearAll();
       this.mode = 'show';
       this.loadMap(map || this.world.map || RACE_MAP);
     }
-    this.setShowBoat(boat, paint, number);
+    this.setShowBoat(boat, paint, number, yacht);
   }
 
-  setShowBoat(boat, paint, number) {
-    if (this.show && this.show.def.id === boat && this.show.number === number) {
+  setShowBoat(boat, paint, number, yacht = null) {
+    const named = !!(BOAT_BY_ID[boat] && BOAT_BY_ID[boat].named);
+    if (this.show && this.show.def.id === boat && this.show.number === number && yachtKey(this.show.yacht) === yachtKey(named ? yacht : null)) {
       if (this.show.paint !== paint) this.show.repaint(paint);
       return;
     }
     if (this.show) this.show.dispose();
     const m = this.world.map;
-    const sc = m.showcase || m.spawn;
-    this.show = new Boat(this.scene, { id: 'show', kind: 'show', boat, paint, number });
+    const sc = (BOAT_BY_ID[boat] && BOAT_BY_ID[boat].length > 20 && m.showcaseBig) || m.showcase || m.spawn;
+    this.show = new Boat(this.scene, { id: 'show', kind: 'show', boat, paint, number, yacht });
     this.show.place(sc.x, sc.z, sc.yaw || 0, this.tw);
+  }
+
+  /** Live preview while the owner types the yacht's name: repaint the lettering, no rebuild. */
+  previewYacht(y) {
+    const b = this.show;
+    if (!b || !b.def.named || !y) return;
+    renameYacht(b.model, y);
+    b.yacht = y;
+  }
+
+  /** Swing the menu camera round to the yacht's stern quarter (side and back names in view), or let it orbit again. */
+  focusShow(on) {
+    this.orbit.aim = on && this.show ? this.show.body.yaw + 0.62 : null;
   }
 
   setViewShift(frac) {
@@ -290,6 +309,8 @@ export class Game {
     clearPressed();
     this.minimap.setWorld(this.world);
     this.hud.help.textContent = 'ESC pause · R reset · C camera · RIGHT MOUSE look' + (this.mp ? ' · T chat' : '');
+    // boats without nitro (the yacht) hide the nitro bar and the N2O button
+    document.body.classList.toggle('no-nitro', !!this.player && !this.player.body.canBoost);
     this.updateGateStates();
     this.updateHud(true);
   }
@@ -315,7 +336,7 @@ export class Game {
     for (let slot = 0; slot < total; slot++) {
       const g = T.gridSlot(slot);
       if (slot === playerSlot) {
-        const p = this.makePlayer(profile);
+        const p = this.makePlayer(profile, true);
         p.place(g.x, g.z, g.yaw, this.tw);
         p.racer = race.addRacer({ id: 'me', name: profile.name, kind: 'player', entity: p, slot });
         continue;
@@ -424,7 +445,7 @@ export class Game {
       const g = T.gridSlot(slot);
       const bot = msg.bots.find((b) => b.id === id);
       if (id === me) {
-        const p = this.makePlayer(profile);
+        const p = this.makePlayer(profile, true);
         p.place(g.x, g.z, g.yaw, this.tw);
         p.racer = race.addRacer({ id: me, name: me, kind: 'player', entity: p, slot });
       } else if (bot && this.isHost) {
@@ -458,7 +479,8 @@ export class Game {
     this.mp = !!room && room.id !== 'local';
     const sp = FREE_MAP.spawn;
     const p = this.makePlayer(profile);
-    const a = Math.random() * Math.PI * 2, d = this.mp ? 8 + Math.random() * 22 : 0;
+    // in a room everyone starts spread around the spawn point (big boats further out, so they don't land on anyone)
+    const a = Math.random() * Math.PI * 2, d = this.mp ? (p.size > 1.5 ? 40 + Math.random() * 30 : 8 + Math.random() * 22) : 0;
     p.place(sp.x + Math.cos(a) * d, sp.z + Math.sin(a) * d, sp.yaw, this.tw);
     this.coinsGot = 0;
     this.mode = 'free';
@@ -474,9 +496,10 @@ export class Game {
       if (m.name === me) continue;
       names.add(m.name);
       let r = this.remotes.get(m.name);
-      if (r && (r.def.id !== m.boat || r.paint !== m.paint)) { r.dispose(); this.remotes.delete(m.name); r = null; }
+      if (r && (r.def.id !== m.boat || yachtKey(r.yacht) !== yachtKey(r.def.named ? m.yacht : null))) { r.dispose(); this.remotes.delete(m.name); r = null; }
+      else if (r && r.paint !== m.paint) r.repaint(m.paint);
       if (!r) {
-        r = new Boat(this.scene, { id: m.name, name: m.name, kind: 'remote', boat: m.boat, paint: m.paint, number: m.number });
+        r = new Boat(this.scene, { id: m.name, name: m.name, kind: 'remote', boat: m.boat, paint: m.paint, number: m.number, yacht: m.yacht });
         r.model.visible = false;
         this.remotes.set(m.name, r);
         this.addLabel(r);
@@ -621,10 +644,13 @@ export class Game {
       const M = this.player.model;
       _f.set(0, 0, -1).applyQuaternion(M.quaternion);
       const B = this.player.body;
-      this.chase.update(dt, M.position, _f, Math.hypot(B.vel.x, B.vel.z), B.boosting, this.world, tw, this.look);
+      this.chase.update(dt, M.position, _f, Math.hypot(B.vel.x, B.vel.z), B.boosting, this.world, tw, this.look, this.player.size, this.player.def.eye || null);
     } else if (this.show) {
       const L = this.show.def.length;
-      this.orbit.update(dt, this.show.model.position, tw, L * 1.6 + 3.2, 2.1, this.look);
+      this.showZoom += ((this.orbit.aim != null ? 0.78 : 1) - this.showZoom) * Math.min(1, dt * 2.5);
+      const z = this.showZoom;
+      if (L > 20) this.orbit.update(dt, this.show.model.position, tw, L * 1.22 * z, L * 0.17 * z, this.look, L * 0.1 * z);
+      else this.orbit.update(dt, this.show.model.position, tw, L * 1.6 + 3.2, 2.1, this.look);
     }
 
     if (this.hiQuality) this.world.water.setHulls(this.nearBoats(), tw);
@@ -773,7 +799,7 @@ export class Game {
     } else {
       let { x, z } = p.body.pos;
       let yaw = p.body.yaw;
-      if (this.world.groundAt(x, z) > -1.2) ({ x, z, yaw } = p.lastSafe);
+      if (this.world.groundAt(x, z) > (p.size > 1.5 ? -3.5 : -1.2)) ({ x, z, yaw } = p.lastSafe);
       p.place(x, z, yaw, this.tw);
     }
     this.chase.reset();
@@ -784,11 +810,19 @@ export class Game {
     if (!c || !this.player) return;
     const P = this.player.model.position;
     const now = performance.now();
+    // long hulls (the yacht) pick up every coin they sail over, not just the ones at their middle
+    const def = this.player.def, F = this.player.body.forward;
+    const half = def.length > 12 ? def.length * 0.46 : 0, wide = def.width * 0.5 + 1;
     for (const coin of c.list) {
       if (coin.taken) continue;
-      const dx = coin.x - P.x, dz = coin.z - P.z;
-      if (dx * dx + dz * dz > 10) continue;
-      if (Math.abs((coin.cy ?? 0) - P.y) > 3) continue;
+      let dx = coin.x - P.x, dz = coin.z - P.z;
+      if (half) {
+        const along = clamp(dx * F.x + dz * F.z, -half, half);
+        dx -= F.x * along;
+        dz -= F.z * along;
+        if (dx * dx + dz * dz > wide * wide) continue;
+      } else if (dx * dx + dz * dz > 10) continue;
+      if (Math.abs((coin.cy ?? 0) - P.y) > (half ? 7 : 3)) continue;
       coin.taken = now + 40000;
       this.coinsGot++;
       this.sound.play('coin');
@@ -815,7 +849,7 @@ export class Game {
       p.safeTimer += dt;
       if (p.safeTimer > 0.5) {
         p.safeTimer = 0;
-        if (B.inWater > 0.5 && B.upV.y > 0.8 && this.world.groundAt(B.pos.x, B.pos.z) < -2) p.lastSafe = { x: B.pos.x, z: B.pos.z, yaw: B.yaw };
+        if (B.inWater > 0.5 && B.upV.y > 0.8 && this.world.groundAt(B.pos.x, B.pos.z) < (p.size > 1.5 ? -4 : -2)) p.lastSafe = { x: B.pos.x, z: B.pos.z, yaw: B.yaw };
       }
       if (B.capsized > 2.5 && !p.driver) { this.resetPlayer(); this.msg('FLIPPED · RESET', true, 1.5); }
       else if (B.capsized > 0.8) this.msg('PRESS R TO FLIP BACK', true, 0.3);
@@ -906,7 +940,7 @@ export class Game {
       if (!e) return;
       if (!this.hudOn || !b.model.visible) { e.style.display = 'none'; return; }
       _v.copy(b.model.position);
-      _v.y += 2.4;
+      _v.y += b.def.labelY || 2.4;
       const dist = _v.distanceTo(cam);
       // friends in free roam: always tagged, with the distance, so you can find each other
       const friend = this.mode === 'free' && b.kind === 'remote' && !b.isBot;
@@ -932,7 +966,9 @@ export class Game {
       const sp = Math.hypot(B.vel.x, B.vel.z);
       const air = B.inWater < 0.2 ? Math.abs(B.throttle) * 0.35 : 0;
       const rpm = clamp(Math.abs(B.fwdSpeed) / B.def.top, 0, 1.2) * 0.85 + air + (B.boosting ? 0.15 : 0);
-      this.sound.engine(true, rpm, Math.abs(B.throttle), B.boosting, B.inWater, sp);
+      // a big ship's diesels: a deep, slow rumble
+      const deep = p.size > 1.5 ? 0.42 : 1;
+      this.sound.engine(true, rpm * deep, Math.abs(B.throttle) * deep, B.boosting, B.inWater, sp);
     } else this.sound.engine(false, 0, 0, false, 0, 0);
   }
 
@@ -945,6 +981,7 @@ export class Game {
     const q = M.quaternion;
     _f.set(0, 0, -1).applyQuaternion(q);
     const th = Math.abs(B.throttle);
+    if (b.size > 1.5) { this.shipSpray(b, dt, tw, sp, th); return; }
     if (B.jetIn > 0.25 && (th > 0.05 || sp > 4)) {
       const jets = M.userData.jets;
       b.sprayAcc += (sp * 6.5 + th * 35) * (B.boosting ? 1.7 : 1) * dt;
@@ -978,6 +1015,39 @@ export class Game {
     }
   }
 
+  /** Big ships: churned white water behind the propellers and a bow wave peeling off the stem (no rooster tail). */
+  shipSpray(b, dt, tw, sp, th) {
+    const B = b.body, M = b.model, q = M.quaternion;
+    const L = b.def.length, W = b.def.width;
+    _r.set(1, 0, 0).applyQuaternion(q);
+    if (B.inWater > 0.3 && (th > 0.05 || sp > 1.5)) {
+      b.sprayAcc += (sp * 3.2 + th * 14) * dt;
+      let n = Math.min(24, Math.floor(b.sprayAcc));
+      b.sprayAcc -= n;
+      while (n-- > 0) {
+        const sd = Math.random() - 0.5;
+        _v.copy(M.position).addScaledVector(_f, -L * (0.47 + Math.random() * 0.06)).addScaledVector(_r, sd * W * 0.6);
+        const y = waterHeight(_v.x, _v.z, tw) + 0.05;
+        this.spray.emit(_v.x, y, _v.z,
+          -_f.x * (1 + th * 2) + B.vel.x * 0.5 + _r.x * sd * 2, 0.4 + Math.random() * 0.9, -_f.z * (1 + th * 2) + B.vel.z * 0.5 + _r.z * sd * 2,
+          0.9 + Math.random() * 0.8, 0.7 + Math.random() * 0.7);
+      }
+    }
+    if (B.inWater > 0.3 && sp > 3) {
+      b.sideAcc += (sp - 2.5) * 3.5 * dt;
+      let n = Math.min(16, Math.floor(b.sideAcc));
+      b.sideAcc -= n;
+      while (n-- > 0) {
+        const sd = n % 2 ? 1 : -1;
+        _v.copy(M.position).addScaledVector(_f, L * (0.38 + Math.random() * 0.04)).addScaledVector(_r, sd * (0.4 + Math.random() * 1.4));
+        const y = waterHeight(_v.x, _v.z, tw) + 0.15;
+        const out = 1.2 + sp * 0.22;
+        this.spray.emit(_v.x, y, _v.z, _r.x * sd * out + B.vel.x * 0.75, 1.0 + Math.random() * 1.3 + sp * 0.08, _r.z * sd * out + B.vel.z * 0.75,
+          0.6 + Math.random() * 0.5, 0.5 + Math.random() * 0.5);
+      }
+    }
+  }
+
   splash(b, k) {
     const P = b.model.position;
     const n = Math.round(30 + k * 60);
@@ -997,8 +1067,9 @@ export class Game {
       const l = Math.hypot(_f.x, _f.z) || 1;
       const fx = _f.x / l, fz = _f.z / l;
       if (B.inWater > 0.3 && sp > 2.5) {
-        const L = b.def.length;
-        b.wake.track(M.position.x - fx * L * 0.45, M.position.z - fz * L * 0.45, fx, fz, b.def.width * 0.95, clamp(sp / 16, 0.25, 1), this.clock);
+        const L = b.def.length, big = b.size > 1.5;
+        const back = L * (big ? 0.48 : 0.45), ref = big ? b.def.top * 0.75 : 16;
+        b.wake.track(M.position.x - fx * back, M.position.z - fz * back, fx, fz, b.def.width * 0.95, clamp(sp / ref, 0.25, 1), this.clock);
       } else if (B.inWater < 0.1) b.wake.break();
     }
     b.wake.update(this.clock, tw);
@@ -1034,10 +1105,11 @@ export class Game {
     const r = this.remotes.get(name), p = this.player;
     if (!r || !r.seen || !p || this.mode !== 'free') return false;
     const B = r.body;
+    const k = Math.max(1, (p.body.reach + B.reach) / 8); // keep big boats (the yacht) from landing on each other
     for (const [a, sd] of [[-14, 0], [0, 10], [0, -10], [-24, 6], [14, 0], [0, 22], [0, -22]]) {
-      const x = B.pos.x + B.forward.x * a + B.rightV.x * sd;
-      const z = B.pos.z + B.forward.z * a + B.rightV.z * sd;
-      if (this.world.groundAt(x, z) < -1.5) {
+      const x = B.pos.x + B.forward.x * a * k + B.rightV.x * sd * k;
+      const z = B.pos.z + B.forward.z * a * k + B.rightV.z * sd * k;
+      if (this.world.groundAt(x, z) < (p.size > 1.5 ? -3.5 : -1.5)) {
         p.place(x, z, B.yaw, this.tw);
         this.chase.reset();
         return true;
