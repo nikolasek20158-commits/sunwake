@@ -1,0 +1,290 @@
+// The ocean: one wave formula used by BOTH the physics (CPU) and the graphics (GPU shader),
+// so boats float exactly on the waves you see.
+import * as THREE from 'three';
+import { SKY_PARS } from './sky.js';
+
+const G = 9.81;
+export const WAVE_PERIOD = 600; // every wave repeats exactly every 10 minutes -> all players share the same sea
+const C0 = 0.4657596; // average of exp(sin(x) - 1), keeps the mean water level at 0
+
+// [direction (deg), wavelength (m), height (m), phase]
+const RAW = [
+  [36, 46, 0.42, 0.0],
+  [74, 29, 0.27, 1.7],
+  [-20, 18, 0.16, 4.1],
+  [121, 11.5, 0.085, 2.3],
+  [-55, 7, 0.045, 5.2],
+];
+
+function periodicOmega(k) {
+  const w0 = Math.sqrt(G * k);
+  const n = Math.max(1, Math.round((w0 * WAVE_PERIOD) / (2 * Math.PI)));
+  return (2 * Math.PI * n) / WAVE_PERIOD;
+}
+
+export const WAVES = RAW.map(([deg, L, A, phi]) => {
+  const k = (2 * Math.PI) / L;
+  const a = (deg * Math.PI) / 180;
+  return { dx: Math.cos(a), dz: Math.sin(a), k, A, w: periodicOmega(k), phi, L };
+});
+const NW = WAVES.length;
+
+export const waveState = { scale: 1 };
+
+/** Water height + vertical speed + slope at (x,z). `out` is reused to avoid garbage. */
+export function sampleWater(x, z, t, out) {
+  let h = 0, dhdt = 0, gx = 0, gz = 0;
+  const s = waveState.scale;
+  for (let i = 0; i < NW; i++) {
+    const W = WAVES[i];
+    const th = W.k * (W.dx * x + W.dz * z) - W.w * t + W.phi;
+    const e = Math.exp(Math.sin(th) - 1);
+    const A = W.A * s;
+    h += A * (e - C0);
+    const de = A * e * Math.cos(th);
+    dhdt -= de * W.w;
+    gx += de * W.k * W.dx;
+    gz += de * W.k * W.dz;
+  }
+  out.h = h; out.dhdt = dhdt; out.gx = gx; out.gz = gz;
+  return out;
+}
+
+export function waterHeight(x, z, t) {
+  let h = 0;
+  const s = waveState.scale;
+  for (let i = 0; i < NW; i++) {
+    const W = WAVES[i];
+    h += W.A * s * (Math.exp(Math.sin(W.k * (W.dx * x + W.dz * z) - W.w * t + W.phi) - 1) - C0);
+  }
+  return h;
+}
+
+// tiny ripples that only exist in the shader (for sparkle), also periodic
+const RIPPLES = [
+  [0.94, 0.34, 2.6, 0.028, 0.0],
+  [-0.5, 0.87, 3.7, 0.02, 1.3],
+  [0.2, -0.98, 5.3, 0.014, 2.9],
+  [-0.85, -0.53, 7.9, 0.009, 4.4],
+].map(([dx, dz, k, a, p]) => `g += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * cos(${k.toFixed(3)} * dot(vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}), P.xz) - ${periodicOmega(k).toFixed(6)} * uTime + ${p.toFixed(2)}));`).join('\n    ');
+
+export const MAX_ISLANDS = 48;
+
+const VERT = /* glsl */ `
+uniform float uTime;
+uniform float uScale;
+uniform vec4 uWaveA[${NW}];
+uniform vec2 uWaveB[${NW}];
+uniform vec3 uCenter;
+attribute float aSpacing;
+varying vec3 vWorld;
+varying float vH;
+varying float vDist;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  float dist = length(wp.xz - uCenter.xz);
+  float h = 0.0;
+  for (int i = 0; i < ${NW}; i++) {
+    vec4 A = uWaveA[i];
+    float lambda = 6.2831853 / A.z;
+    float lod = 1.0 - smoothstep(lambda * 0.16, lambda * 0.3, aSpacing);
+    float th = A.z * dot(A.xy, wp.xz) - uWaveB[i].x * uTime + uWaveB[i].y;
+    h += A.w * uScale * lod * (exp(sin(th) - 1.0) - ${C0});
+  }
+  h *= 1.0 - smoothstep(380.0, 950.0, dist);
+  wp.y += h;
+  vH = h;
+  vWorld = wp.xyz;
+  vDist = length(wp.xyz - cameraPosition);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uScale;
+uniform vec4 uWaveA[${NW}];
+uniform vec2 uWaveB[${NW}];
+uniform vec3 uDeep;
+uniform vec3 uMid;
+uniform vec3 uShallow;
+uniform vec3 uFoam;
+uniform vec3 uSunColor;
+uniform vec3 uFogColor;
+uniform float uFogNear;
+uniform float uFogFar;
+uniform vec4 uIslands[${MAX_ISLANDS}];
+uniform int uIslandCount;
+varying vec3 vWorld;
+varying float vH;
+varying float vDist;
+${SKY_PARS}
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+void main() {
+  vec3 P = vWorld;
+  // analytic slope of the big waves
+  float gx = 0.0, gz = 0.0, crest = 0.0;
+  for (int i = 0; i < ${NW}; i++) {
+    vec4 A = uWaveA[i];
+    float th = A.z * dot(A.xy, P.xz) - uWaveB[i].x * uTime + uWaveB[i].y;
+    float e = exp(sin(th) - 1.0);
+    float d = e * cos(th) * A.w * uScale * A.z;
+    gx += d * A.x; gz += d * A.y;
+    crest += A.w * uScale * e;
+  }
+  // small ripples (normal only), faded with distance to avoid shimmering
+  vec2 g = vec2(0.0);
+  {
+    ${RIPPLES}
+  }
+  float near = 1.0 - smoothstep(30.0, 260.0, vDist);
+  gx += g.x * near; gz += g.y * near;
+  float nfade = 1.0 - smoothstep(500.0, 2200.0, vDist) * 0.85;
+  vec3 N = normalize(vec3(-gx * nfade, 1.0, -gz * nfade));
+  vec3 V = normalize(cameraPosition - P);
+
+  // distance to the nearest island shore -> shallow turquoise water + shore foam
+  float shore = 1e5;
+  for (int i = 0; i < ${MAX_ISLANDS}; i++) {
+    if (i >= uIslandCount) break;
+    vec4 isl = uIslands[i];
+    shore = min(shore, length(P.xz - isl.xy) - isl.z);
+  }
+  float shallow = 1.0 - smoothstep(0.0, 38.0, shore);
+
+  // water body colour
+  float c = clamp(crest / max(uScale, 0.05) * 1.25 - 0.15, 0.0, 1.0);
+  float streak = noise(P.xz * vec2(0.018, 0.05) + vec2(uTime * 0.01, 0.0));
+  vec3 body = mix(uDeep, uMid, 0.42 + 0.45 * c + 0.18 * streak);
+  body = mix(body, uShallow, shallow * 0.85);
+  float sunUp = max(dot(N, uSunDir), 0.0);
+  body *= 0.82 + 0.3 * sunUp;
+
+  // reflection of the sky
+  vec3 R = reflect(-V, N);
+  R.y = abs(R.y);
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+  fres = clamp(fres * 1.15, 0.0, 0.92);
+  vec3 col = mix(body, skyGradient(normalize(R)), fres);
+
+  // sun glitter
+  float rs = max(dot(R, uSunDir), 0.0);
+  col += uSunColor * (pow(rs, 700.0) * 14.0 + pow(rs, 80.0) * 0.55) * (0.6 + 0.4 * near);
+
+  // foam: wave crests + island shore line
+  float fn = noise(P.xz * 0.9 + vec2(uTime * 0.35, uTime * 0.2)) * 0.6 + noise(P.xz * 2.7 - uTime * 0.4) * 0.4;
+  float crestFoam = smoothstep(0.78, 1.0, c + fn * 0.22) * near;
+  float sh = shore + (fn - 0.5) * 3.0 + sin(uTime * 1.3 + P.x * 0.05) * 0.6;
+  float shoreFoam = (1.0 - smoothstep(0.0, 3.0, sh)) * step(-4.0, shore);
+  col = mix(col, uFoam, clamp(crestFoam * 0.55 + shoreFoam * 0.85, 0.0, 1.0));
+
+  // haze into the horizon
+  float f = smoothstep(uFogNear, uFogFar, vDist);
+  vec3 hz = skyGradient(normalize(vec3(-V.x, 0.0, -V.z) + vec3(0.0, 0.015, 0.0)));
+  col = mix(col, mix(uFogColor, hz, 0.6), f);
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+function buildGrid() {
+  // A single grid whose cells grow with distance: ~0.8 m near the camera, ~100 m at the horizon.
+  const N = 254, R = 4200, P = 4;
+  const a = (0.8 * N) / (2 * R);
+  const map = (s) => Math.sign(s) * R * (a * Math.abs(s) + (1 - a) * Math.pow(Math.abs(s), P));
+  const spacing = (s) => R * (a + (1 - a) * P * Math.pow(Math.abs(s), P - 1)) * (2 / N);
+  const pos = new Float32Array((N + 1) * (N + 1) * 3);
+  const sp = new Float32Array((N + 1) * (N + 1));
+  let k = 0;
+  for (let j = 0; j <= N; j++) {
+    const sz = (j / N) * 2 - 1;
+    for (let i = 0; i <= N; i++) {
+      const sx = (i / N) * 2 - 1;
+      pos[k * 3] = map(sx);
+      pos[k * 3 + 1] = 0;
+      pos[k * 3 + 2] = map(sz);
+      sp[k] = Math.max(spacing(sx), spacing(sz));
+      k++;
+    }
+  }
+  const idx = new Uint16Array(N * N * 6);
+  let q = 0;
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const v = j * (N + 1) + i;
+      idx[q++] = v; idx[q++] = v + N + 1; idx[q++] = v + 1;
+      idx[q++] = v + 1; idx[q++] = v + N + 1; idx[q++] = v + N + 2;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSpacing', new THREE.BufferAttribute(sp, 1));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), R * 1.5);
+  return { geo, cell: (2 * R * a) / N };
+}
+
+export class Water {
+  constructor(skyUniforms, preset) {
+    const { geo, cell } = buildGrid();
+    this.cell = cell;
+    const islands = [];
+    for (let i = 0; i < MAX_ISLANDS; i++) islands.push(new THREE.Vector4(0, 0, -1e4, 0));
+    this.uniforms = {
+      ...skyUniforms,
+      uTime: { value: 0 },
+      uScale: { value: 1 },
+      uWaveA: { value: WAVES.map((w) => new THREE.Vector4(w.dx, w.dz, w.k, w.A)) },
+      uWaveB: { value: WAVES.map((w) => new THREE.Vector2(w.w, w.phi)) },
+      uCenter: { value: new THREE.Vector3() },
+      uDeep: { value: new THREE.Color('#0b5f95') },
+      uMid: { value: new THREE.Color('#1fb3cf') },
+      uShallow: { value: new THREE.Color('#72ecd9') },
+      uFoam: { value: new THREE.Color('#f4fbff') },
+      uSunColor: { value: new THREE.Color('#fff0d0') },
+      uFogColor: { value: new THREE.Color(preset.fog) },
+      uFogNear: { value: preset.fogNear },
+      uFogFar: { value: preset.fogFar },
+      uIslands: { value: islands },
+      uIslandCount: { value: 0 },
+    };
+    // keep sky uniforms shared (same objects) but give water its own time
+    this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, fog: false });
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = -1;
+  }
+
+  setIslands(list) {
+    const arr = this.uniforms.uIslands.value;
+    const n = Math.min(list.length, MAX_ISLANDS);
+    for (let i = 0; i < MAX_ISLANDS; i++) {
+      if (i < n) arr[i].set(list[i].x, list[i].z, list[i].r, 0);
+      else arr[i].set(0, 0, -1e4, 0);
+    }
+    this.uniforms.uIslandCount.value = n;
+  }
+
+  update(camera, t) {
+    const f = new THREE.Vector3();
+    camera.getWorldDirection(f);
+    f.y = 0;
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    f.normalize();
+    const cx = camera.position.x + f.x * 30;
+    const cz = camera.position.z + f.z * 30;
+    const c = this.cell;
+    this.mesh.position.set(Math.round(cx / c) * c, 0, Math.round(cz / c) * c);
+    this.uniforms.uCenter.value.set(camera.position.x, 0, camera.position.z);
+    this.uniforms.uTime.value = t;
+    this.uniforms.uScale.value = waveState.scale;
+  }
+}

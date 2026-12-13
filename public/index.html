@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>SUNWAKE · Boat Racing</title>
+  <meta name="theme-color" content="#071634">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='13' r='8' fill='%23ffc93c'/%3E%3Cpath d='M2 22c4 0 4-3 7-3s3 3 7 3 4-3 7-3 3 3 7 3v8H2z' fill='%2338e1ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 3h10v4a5 5 0 0 1-10 0V3zM7 5H3.5v1.5A3.5 3.5 0 0 0 7 10M17 5h3.5v1.5A3.5 3.5 0 0 1 17 10M12 12v4M8 21h8l-1-5H9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+      <symbol id="i-medal" viewBox="0 0 24 24"><path d="M7 2h4l2 5M17 2h-4l-2 5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15" r="6" fill="currentColor"/><circle cx="12" cy="15" r="3" fill="none" stroke="#071634" stroke-width="1.6"/></symbol>
+      <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><path d="M14.8 8.6c-.6-.8-1.6-1.2-2.8-1.2-1.6 0-2.8.8-2.8 2.1 0 3 5.8 1.6 5.8 4.6 0 1.4-1.3 2.3-3 2.3-1.3 0-2.4-.5-3-1.4M12 5.8v1.6M12 16.4V18" fill="none" stroke="#071634" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7z" fill="currentColor"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5" fill="currentColor"/><circle cx="17" cy="9" r="2.8" fill="currentColor" opacity=".7"/><path d="M2 20c0-3.9 3.1-6.2 7-6.2s7 2.3 7 6.2zM15 14.2c3.6-.4 7 1.4 7 5.8h-5" fill="currentColor"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 22V3" stroke="currentColor" stroke-width="2"/><path d="M6 4h14v10H6z" fill="currentColor"/><path d="M6 4h3.5v3.3H6zM13 4h3.5v3.3H13zM9.5 7.3H13v3.4H9.5zM16.5 7.3H20v3.4h-3.5zM6 10.7h3.5V14H6zM13 10.7h3.5V14H13z" fill="#071634"/></symbol>
+      <symbol id="i-anchor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V21M7 11h10M4 14c0 4 3.6 7 8 7s8-3 8-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-boat" viewBox="0 0 24 24"><path d="M2 15h20l-3 5H6z" fill="currentColor"/><path d="M6 14l3-6h6l3 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="stage"></div>
+  <div id="labels"></div>
+  <div id="boost-fx"></div>
+
+  <div id="boot">
+    <div class="boot-logo">SUNWAKE</div>
+    <div class="boot-bar"><i></i></div>
+    <div class="boot-msg" id="boot-msg">Filling the ocean…</div>
+  </div>
+
+  <!-- ================= LOGIN / CREATE ACCOUNT ================= -->
+  <section id="scr-auth" class="screen">
+    <div class="side">
+      <div class="eyebrow"><svg class="ic"><use href="#i-sun"/></svg>SEASON 1 · ONLINE BOAT RACING</div>
+      <h1 class="logo">SUNWAKE</h1>
+      <p class="desc">Race the sunset. Build your fleet. Ride the islands with your friends.</p>
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-tab="register" type="button">NEW PLAYER</button>
+        <button class="tab" data-tab="login" type="button">I HAVE AN ACCOUNT</button>
+      </div>
+      <form id="auth-form" autocomplete="on">
+        <label class="field"><span>USERNAME</span>
+          <input id="auth-name" name="username" maxlength="16" autocomplete="username" spellcheck="false" placeholder="e.g. WaveRider_07"></label>
+        <label class="field"><span>PASSWORD</span>
+          <input id="auth-pass" name="password" type="password" maxlength="64" autocomplete="new-password" placeholder="at least 4 characters"></label>
+        <p class="hint" id="auth-hint">Pick a name your friends can find you by. 3–16 letters, numbers or _</p>
+        <p class="error" id="auth-error"></p>
+        <button class="cta" type="submit" id="auth-submit"><span id="auth-cta">CREATE ACCOUNT</span><i>»</i></button>
+      </form>
+      <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting to server…</span></div>
+      <button class="link hidden" id="auth-offline" type="button">Server not reachable? Play offline (no friends)</button>
+    </div>
+  </section>
+
+  <!-- ================= TOP BAR ================= -->
+  <header id="topbar" class="hidden">
+    <div class="brand"><svg class="ic"><use href="#i-sun"/></svg>SUNWAKE</div>
+    <div class="tb-right">
+      <div class="chip"><svg class="ic"><use href="#i-user"/></svg><span id="tb-name"></span></div>
+      <div class="chip money"><svg class="ic"><use href="#i-coin"/></svg><span id="tb-money">$0</span></div>
+    </div>
+  </header>
+
+  <!-- ================= MAIN MENU ================= -->
+  <section id="scr-menu" class="screen">
+    <div class="side">
+      <div class="eyebrow"><svg class="ic"><use href="#i-trophy"/></svg><span id="menu-career">CAREER · 0 WINS</span></div>
+      <nav class="menu" id="menu-nav">
+        <button data-go="race" type="button"><b>RACE</b><small>Beat the bots on Coral Circuit and win cash</small></button>
+        <button data-go="free" type="button"><b>FREE ROAM</b><small>Ride the islands, grab coins, launch off ramps</small></button>
+        <button data-go="friends" type="button"><b>MULTIPLAYER</b><small>Add friends by name, ride and race together</small><em class="badge hidden" id="menu-badge">0</em></button>
+        <button data-go="garage" type="button"><b>GARAGE</b><small>Buy faster boats and paint them</small></button>
+      </nav>
+      <div class="boat-now"><svg class="ic"><use href="#i-boat"/></svg>BOAT · <span id="menu-boat">SKIPPER</span></div>
+      <div class="menu-foot">
+        <button class="link" id="btn-sound" type="button">SOUND: ON</button>
+        <span>·</span>
+        <button class="link" id="btn-logout" type="button">LOG OUT</button>
+        <span id="offline-tag" class="hidden">· OFFLINE MODE</span>
+      </div>
+    </div>
+    <div class="keys">
+      <span><b>W S</b> throttle</span><span><b>A D</b> steer</span><span><b>SHIFT</b> nitro</span>
+      <span><b>R</b> reset</span><span><b>C</b> camera</span><span><b>ESC</b> pause</span>
+    </div>
+  </section>
+
+  <!-- ================= SOLO RACE SETUP ================= -->
+  <section id="scr-race" class="screen">
+    <div class="side">
+      <button class="back" data-back type="button">← MAIN MENU</button>
+      <div class="eyebrow"><svg class="ic"><use href="#i-trophy"/></svg>SUNWAKE CUP · SOLO RACE</div>
+      <div class="medal-box"><span id="race-wins">00</span><svg class="ic gold"><use href="#i-medal"/></svg></div>
+      <h2 class="title">CORAL CIRCUIT</h2>
+      <p class="desc">Follow the cyan gates. Pass between both posts to score. Beat 5 bots to the finish line and take the cash.</p>
+      <div class="opt"><span class="lbl">DIFFICULTY</span><div class="seg" id="opt-diff"></div></div>
+      <div class="opt"><span class="lbl">LAPS</span><div class="seg" id="opt-laps"></div></div>
+      <ul class="rewards" id="race-rewards"></ul>
+      <p class="hint" id="race-tip"></p>
+      <button class="cta" id="btn-start-race" type="button"><span>START RACE</span><i>»</i></button>
+    </div>
+    <div class="card right">
+      <div class="lbl"><svg class="ic"><use href="#i-flag"/></svg>BEST LAPS · CORAL CIRCUIT</div>
+      <ol class="board" id="race-board"><li class="muted">Loading…</li></ol>
+    </div>
+  </section>
+
+  <!-- ================= GARAGE ================= -->
+  <section id="scr-garage" class="screen">
+    <div class="side">
+      <button class="back" data-back type="button">← MAIN MENU</button>
+      <div class="eyebrow"><svg class="ic"><use href="#i-anchor"/></svg>GARAGE · <span id="gar-owned">1/6</span> OWNED</div>
+      <div class="gar-head">
+        <button class="arrow" id="gar-prev" type="button" aria-label="Previous boat">‹</button>
+        <div>
+          <h2 class="title" id="gar-name">SKIPPER</h2>
+          <p class="desc" id="gar-tag"></p>
+        </div>
+        <button class="arrow" id="gar-next" type="button" aria-label="Next boat">›</button>
+      </div>
+      <div class="stats" id="gar-stats"></div>
+      <div class="opt"><span class="lbl">PAINT</span><div class="swatches" id="gar-paints"></div></div>
+      <p class="hint" id="gar-hint"></p>
+      <button class="cta" id="gar-action" type="button"><span id="gar-action-text">SELECTED</span><i>»</i></button>
+    </div>
+  </section>
+
+  <!-- ================= FRIENDS ================= -->
+  <section id="scr-friends" class="screen">
+    <div class="side wide">
+      <button class="back" data-back type="button">← MAIN MENU</button>
+      <div class="eyebrow"><svg class="ic"><use href="#i-users"/></svg>MULTIPLAYER · YOU ARE <span id="fr-me" class="hl"></span></div>
+      <h2 class="title">FRIENDS</h2>
+      <form class="add-friend" id="fr-form" autocomplete="off">
+        <input id="fr-input" placeholder="Type your friend's username" maxlength="16" spellcheck="false">
+        <button class="cta small" type="submit"><span>SEND REQUEST</span><i>»</i></button>
+      </form>
+      <p class="error" id="fr-error"></p>
+      <div id="fr-req-wrap" class="hidden">
+        <div class="lbl">REQUESTS</div>
+        <ul class="list" id="fr-requests"></ul>
+      </div>
+      <div class="lbl">YOUR FRIENDS <span id="fr-count"></span></div>
+      <ul class="list" id="fr-list"></ul>
+      <p class="hint">Invite a friend to <b>FREE ROAM</b> to ride around the islands together, or to a <b>RACE</b> to see who is fastest. You can add bots to races too.</p>
+      <p class="hint" id="fr-offline"></p>
+    </div>
+  </section>
+
+  <!-- ================= RACE LOBBY ================= -->
+  <section id="scr-lobby" class="screen">
+    <div class="side">
+      <button class="back" id="lobby-leave" type="button">← LEAVE LOBBY</button>
+      <div class="eyebrow"><svg class="ic"><use href="#i-flag"/></svg>RACE LOBBY · CORAL CIRCUIT</div>
+      <h2 class="title">GET READY</h2>
+      <ul class="list" id="lobby-members"></ul>
+      <div class="opt"><span class="lbl">LAPS</span><div class="seg" id="lobby-laps"></div></div>
+      <div class="opt"><span class="lbl">BOTS</span><div class="seg" id="lobby-bots"></div></div>
+      <div class="opt"><span class="lbl">BOT LEVEL</span><div class="seg" id="lobby-diff"></div></div>
+      <p class="hint" id="lobby-hint"></p>
+      <button class="cta" id="lobby-start" type="button"><span>START RACE</span><i>»</i></button>
+    </div>
+    <div class="card right">
+      <div class="lbl"><svg class="ic"><use href="#i-users"/></svg>INVITE FRIENDS</div>
+      <ul class="list" id="lobby-friends"></ul>
+    </div>
+  </section>
+
+  <!-- ================= RESULTS ================= -->
+  <section id="scr-results" class="screen">
+    <div class="side">
+      <div class="eyebrow"><svg class="ic"><use href="#i-trophy"/></svg><span id="res-eyebrow">RACE COMPLETE</span></div>
+      <h2 class="title" id="res-title">1ST PLACE!</h2>
+      <table class="results" id="res-table"></table>
+      <div class="reward"><span class="lbl">YOU EARNED</span><b id="res-reward">+$0</b></div>
+      <p class="hint" id="res-note"></p>
+      <div class="row">
+        <button class="cta" id="res-continue" type="button"><span>CONTINUE</span><i>»</i></button>
+        <button class="ghost" id="res-again" type="button">RACE AGAIN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= PAUSE ================= -->
+  <section id="scr-pause" class="screen dim">
+    <div class="pause-box">
+      <div class="eyebrow"><svg class="ic"><use href="#i-anchor"/></svg><span id="pz-mode">PAUSED</span></div>
+      <h2 class="title">PAUSED</h2>
+      <button class="cta" id="pz-resume" type="button"><span>RESUME</span><i>»</i></button>
+      <button class="ghost" id="pz-reset" type="button">RESET BOAT</button>
+      <button class="ghost" id="pz-invite" type="button">INVITE FRIENDS</button>
+      <ul class="list hidden" id="pz-friends"></ul>
+      <button class="ghost" id="pz-quit" type="button">QUIT TO MENU</button>
+      <p class="hint">W/S throttle · A/D steer · SHIFT nitro · R reset · C camera · T chat</p>
+    </div>
+  </section>
+
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="race-only">
+        <div class="pos"><b id="hud-pos">1</b><span id="hud-pos-of">/6</span></div>
+        <div class="hud-line" id="hud-lap">LAP 1/3</div>
+        <div class="hud-line big" id="hud-time">0:00.00</div>
+        <div class="hud-line dim" id="hud-best"></div>
+        <ol class="standings" id="hud-standings"></ol>
+      </div>
+      <div class="free-only">
+        <div class="hud-tag" id="hud-mode">FREE ROAM</div>
+        <div class="hud-money"><svg class="ic"><use href="#i-coin"/></svg><span id="hud-money">$0</span></div>
+        <div class="hud-line dim" id="hud-coins">COINS 0</div>
+        <ul class="players" id="hud-players"></ul>
+      </div>
+    </div>
+    <div class="hud-center">
+      <div id="hud-big"></div>
+      <div id="hud-msg"></div>
+    </div>
+    <div class="hud-br">
+      <div class="speed"><b id="hud-speed">0</b><span>KM/H</span></div>
+      <div class="nitro"><span class="lbl">NITRO</span><div class="bar"><i id="hud-nitro"></i></div></div>
+    </div>
+    <canvas id="minimap" width="200" height="200"></canvas>
+    <div id="hud-pops"></div>
+    <div class="hud-help" id="hud-help">ESC pause · R reset · C camera</div>
+  </div>
+
+  <div id="chat" class="hidden">
+    <ul id="chat-log"></ul>
+    <input id="chat-input" class="hidden" maxlength="90" placeholder="Say something… (Enter to send, Esc to close)" autocomplete="off">
+  </div>
+
+  <div id="touch" class="hidden">
+    <div class="tl"><button data-k="left">◀</button><button data-k="right">▶</button></div>
+    <div class="tr"><button data-k="nitro" class="nitro">N2O</button><button data-k="brake">▼</button><button data-k="gas" class="gas">▲</button></div>
+  </div>
+
+  <div id="toasts"></div>
+  <div id="invites"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
