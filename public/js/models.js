@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mulberry32, lerp, smoothstep } from './util.js';
 import { buildYacht } from './yacht.js';
+import { FLEET, FLEET_FOOTPRINT, FLEET_FINISH } from './fleet.js';
 export { renameYacht } from './yacht.js';
 
 /* ------------------------------------------------------------ geometry helpers */
@@ -1314,6 +1315,17 @@ const BUILDERS = {
   },
 };
 
+// The newer boats (fleet.js) are built with the same shapes, textures and fittings as the six above.
+const KIT = {
+  part, rbox, tubeGeo, gridGeo, fanGeo, wingGeo, finGeo, hullGeo, secAt, surfX, planNormal, deckY, deckTilt,
+  sidePatch, bandStripe, deckStripe, sideDecal, hullDressing, contactShadow, lamp, halo, cleat, propeller,
+  steeringWheel, windshield, canopy, canopyFrames, bucketSeat, dashboard, throttles, ladder, hatch, antenna,
+  cockpitFloor, brakeLight, porthole, detailGroup, bake,
+  canvasTex, speckle, roundRect, mulberry32, upholsteryTex, nonSkidTex, carbonTex, teakTex, grilleTex,
+  decalMat, lampMat, knobMat, haloTex, shared, env: () => boatEnv,
+};
+for (const k of Object.keys(FLEET)) BUILDERS[k] = (def, m, fx) => FLEET[k](def, m, fx, KIT);
+
 /* ---------- extra detail for boats 3 to 6 (same shapes, more of the real thing) */
 
 const seamMat = () => shared('seam', () => new THREE.MeshBasicMaterial({
@@ -1604,7 +1616,7 @@ function emitBuckets(buckets, out) {
 let boatHi = true;
 export function setBoatQuality(hi) { boatHi = !!hi; }
 export function boatQualityHi() { return boatHi; }
-const FINISH = { offshore: 'metal', hover: 'pearl' };
+const FINISH = { offshore: 'metal', hover: 'pearl', ...FLEET_FINISH };
 // where each boat sits in the water, for the foam around its hulls: [x, z, half length, half width]
 const FOOTPRINT = {
   runabout: [[0, 0.05, 2.45, 1.0]],
@@ -1614,6 +1626,7 @@ const FOOTPRINT = {
   hydro: [[0, 1.0, 2.1, 1.1], [-1.12, -1.25, 1.65, 0.4], [1.12, -1.25, 1.65, 0.4]],
   hover: [[0, 0, 3.15, 1.15], [-1.33, 0.4, 2.3, 0.26], [1.33, 0.4, 2.3, 0.26]],
   yacht: [[0, 1.6, 22.8, 4.3]],
+  ...FLEET_FOOTPRINT,
 };
 const DETAIL_DIST2 = 65 * 65; // detail parts are hidden on boats farther away than this (metres, squared)
 
@@ -1622,7 +1635,7 @@ export function createBoatModel(def, { paint = null, number = 7, hi = boatHi, ya
   m.hi = hi;
   m.num = decalMat(numberTexture(number));
   m.text = decalMat(textDecalTex('SUNWAKE'), def.colors.accent);
-  const fx = { props: [], halos: [], spin: [] };
+  const fx = { props: [], halos: [], spin: [], flames: [] };
   const build = BUILDERS[def.model] || BUILDERS.runabout;
   const res = build(def, m, fx, { yacht });
   const root = new THREE.Group();
@@ -1633,6 +1646,7 @@ export function createBoatModel(def, { paint = null, number = 7, hi = boatHi, ya
     hi, detail: baked.userData.detail || null, brakeK: 0.25, footprint: FOOTPRINT[def.model] || FOOTPRINT.runabout,
     waterGlow: res.waterGlow ? new THREE.Color(res.waterGlow) : null, // colour the water glows under the boat
     spin: fx.spin, // radar arrays that turn all the time
+    flames: fx.flames, // jet afterburner flames that grow with the throttle and nitro
     nameplate: res.nameplate || null, // the yacht's name, which can be repainted live
     detailDist2: res.detailDist2 || DETAIL_DIST2,
   };
@@ -1670,6 +1684,15 @@ export function animateBoat(model, dt, body, camPos = null) {
     u.mats.jet.color.setScalar(0.5 + 0.6 * k);
     u.mats.jetHalo.opacity = Math.min(1, 0.22 + 0.42 * k);
     for (const h of u.halos) h.scale.setScalar(h.userData.base * (0.7 + 0.45 * k));
+  }
+  if (u.flames && u.flames.length) {
+    // a jet shows almost no flame at idle, a long one at full power and a roaring one on nitro
+    const k = u.jetLevel, len = Math.max(0.03, k - 0.25) * (0.9 + 0.2 * Math.random());
+    for (const f of u.flames) {
+      const w = f.userData.wid * (0.72 + 0.16 * Math.min(k, 2));
+      f.scale.set(w, w, f.userData.len * 0.45 * len);
+      f.material.opacity = Math.min(1, 0.35 + 0.45 * k);
+    }
   }
 }
 

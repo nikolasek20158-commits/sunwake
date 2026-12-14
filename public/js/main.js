@@ -39,7 +39,8 @@ const app = {
 
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  // stencil: open boats use it to keep the sea from showing inside their hulls
+  renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
 } catch (e) {
   $('boot-msg').textContent = 'Your browser could not start 3D graphics (WebGL). Try an up-to-date Chrome, Edge, Firefox or Safari.';
   throw e;
@@ -556,7 +557,10 @@ async function onSoloFinish(r) {
 
 function nextBoatHint() {
   const p = app.profile;
-  const next = BOATS.find((b) => !p.boats.includes(b.id));
+  // the next real upgrade: the cheapest boat you don't own that is faster than all of yours (else any boat you don't own)
+  const best = Math.max(0, ...p.boats.map((id) => (BOAT_BY_ID[id] && !BOAT_BY_ID[id].freeOnly ? BOAT_BY_ID[id].top : 0)));
+  const left = BOATS.filter((b) => !p.boats.includes(b.id));
+  const next = left.find((b) => !b.freeOnly && b.top > best) || left[0];
   if (!next) return 'You own every boat. Legend!';
   return p.money >= next.price ? `You can buy the ${next.name} in the garage!` : `${fmtMoney(next.price - p.money)} more for the ${next.name}.`;
 }
@@ -617,6 +621,14 @@ function goGarage() {
   renderGarage();
 }
 
+// garage stat bars: the best boat in the shop fills a bar (nitro has room for the POWER upgrades)
+const STAT_MAX = {
+  top: Math.max(...BOATS.map((b) => b.top)),
+  accel: Math.max(...BOATS.map((b) => b.accel)),
+  handling: Math.max(1.45, ...BOATS.map((b) => b.turn * b.grip)),
+  nitro: Math.max(...BOATS.map((b) => b.nitro)) * 1.2,
+};
+
 function renderGarage() {
   const p = app.profile;
   const b = BOATS[app.garageIdx];
@@ -627,10 +639,10 @@ function renderGarage() {
   $('gar-tag').textContent = b.tag + (owned ? (b.named && p.yacht ? ` · “${yachtText(p.yacht)}”` : '') : ` · ${fmtMoney(b.price)}`);
   const nitroOf = (d) => d.nitro * nitroStats(nitroLevels(p.nitroUps, d.id)).power; // counting the boat's POWER upgrades
   const stats = [
-    ['SPEED', b.top / 52, `${Math.round(b.top * 3.6)} KM/H`, b.top > cur.top],
-    ['ACCEL', b.accel / 16, `${(b.top / b.accel).toFixed(1)} S`, b.accel > cur.accel],
-    ['HANDLING', (b.turn * b.grip) / 1.45, `${Math.round(b.turn * b.grip * 70)}`, b.turn * b.grip > cur.turn * cur.grip + 1e-6],
-    ['NITRO', nitroOf(b) / 1.5, b.nitro ? `${Math.round(nitroOf(b) * 100)}%` : 'NONE', nitroOf(b) > nitroOf(cur) + 1e-6],
+    ['SPEED', b.top / STAT_MAX.top, `${Math.round(b.top * 3.6)} KM/H`, b.top > cur.top],
+    ['ACCEL', b.accel / STAT_MAX.accel, `${(b.top / b.accel).toFixed(1)} S`, b.accel > cur.accel],
+    ['HANDLING', (b.turn * b.grip) / STAT_MAX.handling, `${Math.round(b.turn * b.grip * 70)}`, b.turn * b.grip > cur.turn * cur.grip + 1e-6],
+    ['NITRO', nitroOf(b) / STAT_MAX.nitro, b.nitro ? `${Math.round(nitroOf(b) * 100)}%` : 'NONE', nitroOf(b) > nitroOf(cur) + 1e-6],
   ];
   const box = $('gar-stats');
   box.textContent = '';

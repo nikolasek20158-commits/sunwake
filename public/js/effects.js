@@ -1,6 +1,6 @@
 // Water spray particles and foamy wake trails.
 import * as THREE from 'three';
-import { waterHeight } from './water.js';
+import { waterHeight, DRY_STENCIL } from './water.js';
 
 const NOISE = /* glsl */ `
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -126,6 +126,7 @@ export class Wake {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
+      ...DRY_STENCIL, // no wake foam inside open boats
       vertexShader: /* glsl */ `
         attribute vec2 aUv; attribute float aAlpha; varying vec2 vUv; varying float vA;
         void main() { vUv = aUv; vA = aAlpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,

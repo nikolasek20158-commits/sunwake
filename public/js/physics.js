@@ -270,7 +270,7 @@ export class BoatBody {
         f.copy(nrm).multiplyScalar(fn);
         vt.copy(vp).addScaledVector(nrm, -vn);
         const vtl = vt.length();
-        if (vtl > 0.01) f.addScaledVector(vt, -Math.min(MU * fn, vtl * share * 30) / vtl);
+        if (vtl > 0.01) f.addScaledVector(vt, -Math.min((world.mu == null ? MU : world.mu) * fn, vtl * share * 30) / vtl);
         F.add(f);
         T.add(tmp.crossVectors(r, f));
         grounded++;

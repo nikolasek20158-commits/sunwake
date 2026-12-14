@@ -4,14 +4,28 @@ export const GAME_NAME = 'SUNWAKE';
 export const START_MONEY = 500;
 export const COIN_VALUE = 15;
 export const MAX_ROOM = 6;          // players in one multiplayer room
-export const MIN_LAP_SECONDS = 20;  // sanity check for reported lap times
+export const MIN_LAP_SECONDS = 14;  // sanity check for reported lap times (the fastest boats lap in about 25 s)
 
 // top = top speed (m/s), accel = engine push (m/s²), turn/grip = handling, nitro = boost power.
+// The garage shows them in this order (cheapest first).
 export const BOATS = [
   {
     id: 'skipper', name: 'SKIPPER', tag: 'Trusty starter runabout', price: 0, model: 'runabout',
     top: 24, accel: 7.5, turn: 1.0, grip: 1.0, nitro: 0.85, mass: 850, length: 5.0, width: 2.1, height: 1.0,
     colors: { main: '#f4f1ea', accent: '#1f6fd1', trim: '#12233f' },
+  },
+  {
+    // an old riveted aluminium fishing skiff with a 25 hp tiller outboard, rods, a cooler and oars: light and slow
+    id: 'minnow', name: 'MINNOW 14', tag: 'Old tin fishing skiff, 25 hp tiller', price: 400, model: 'skiff',
+    top: 16, accel: 5.5, turn: 1.12, grip: 0.92, nitro: 0.6, mass: 420, length: 4.4, width: 1.75, height: 0.95,
+    colors: { main: '#476b4a', accent: '#f4f1ea', trim: '#1d2230' },
+  },
+  {
+    // a tritoon party barge: three aluminium tubes, a fenced deck with couches, a table and a bimini top. The slowest.
+    id: 'lagoon', name: 'LAGOON 22', tag: 'Party pontoon with couches and a sun top', price: 900, model: 'pontoon',
+    top: 13, accel: 4.2, turn: 0.72, grip: 1.15, nitro: 0.55, mass: 1500, length: 7.0, width: 2.6, height: 1.0,
+    liftMul: 0.55, labelY: 3.0, // tubes barely plane; the name floats over the sun top
+    colors: { main: '#f2f1ec', accent: '#1f6fd1', trim: '#20252f' },
   },
   {
     id: 'coral', name: 'CORAL DART', tag: 'Light, twitchy sport boat', price: 1500, model: 'sport',
@@ -22,6 +36,12 @@ export const BOATS = [
     id: 'reef', name: 'REEF RUNNER', tag: 'Twin-hull catamaran, rock steady', price: 4000, model: 'cat',
     top: 34, accel: 10.5, turn: 1.0, grip: 1.15, nitro: 1.0, mass: 1000, length: 6.0, width: 2.8, height: 1.1,
     colors: { main: '#ffc93c', accent: '#1d2230', trim: '#f4f1ea' },
+  },
+  {
+    // a 1950s varnished mahogany runabout: chrome fittings, tuck-and-roll seats (the paint colour) and a V8 rumble
+    id: 'dolce', name: 'DOLCE VITA', tag: '1950s mahogany classic, more style than speed', price: 6000, model: 'classic',
+    top: 21, accel: 6.5, turn: 0.95, grip: 1.05, nitro: 0.7, mass: 1300, length: 6.8, width: 2.15, height: 1.05,
+    colors: { main: '#a51c24', accent: '#efe6cf', trim: '#3a1a10' },
   },
   {
     id: 'marlin', name: 'MARLIN GT', tag: 'Offshore power boat, huge top end', price: 9000, model: 'offshore',
@@ -46,6 +66,19 @@ export const BOATS = [
     // displacement hull: floats with the waterline at the model origin, almost no planing lift, heavy steering
     hullY: -1.0, hullDepth: 2.8, liftMul: 0.12, yawResp: 1.2, labelY: 19,
     colors: { main: '#f7f6f1', accent: '#1b2230', trim: '#f3f1eb' },
+  },
+  {
+    // an offshore race catamaran: twin sponsons, a closed safety cockpit, two surface-drive props and a big wing
+    id: 'vortex', name: 'VORTEX 1', tag: 'Offshore race catamaran, 2 x 900 hp', price: 60000, model: 'racecat',
+    top: 56, accel: 15.5, turn: 1.08, grip: 1.12, nitro: 1.45, mass: 1350, length: 8.8, width: 3.1, height: 1.15,
+    colors: { main: '#f4f4f2', accent: '#e2261c', trim: '#161a22' },
+  },
+  {
+    // a jet-powered water speed record hydroplane: needle hull, two front sponsons and a turbojet with an afterburner
+    id: 'comet', name: 'COMET', tag: 'Jet-powered speed record hydroplane', price: 90000, model: 'jetboat',
+    top: 63, accel: 16, turn: 0.98, grip: 1.08, nitro: 1.55, mass: 1250, length: 8.4, width: 2.9, height: 1.15,
+    labelY: 3.3, // the name floats over the tail fin
+    colors: { main: '#1d4fbf', accent: '#f4f4f2', trim: '#0d1422' },
   },
 ];
 export const BOAT_BY_ID = Object.fromEntries(BOATS.map((b) => [b.id, b]));
@@ -82,12 +115,12 @@ export function validUsername(n) {
   return typeof n === 'string' && /^[A-Za-z0-9_]{3,16}$/.test(n);
 }
 
-/** Boat used for races: free-roam-only boats (the yacht) sit races out, so the best other owned boat races instead. */
+/** Boat used for races: free-roam-only boats (the yacht) sit races out, so the fastest other owned boat races instead. */
 export function raceBoatOf(boat, owned = []) {
   const def = BOAT_BY_ID[boat];
   if (def && !def.freeOnly) return boat;
   let best = 'skipper';
-  for (const b of BOATS) if (!b.freeOnly && owned.includes(b.id) && b.price >= BOAT_BY_ID[best].price) best = b.id;
+  for (const b of BOATS) if (!b.freeOnly && owned.includes(b.id) && b.top > BOAT_BY_ID[best].top) best = b.id;
   return best;
 }
 

@@ -34,6 +34,9 @@ export class World {
     this.root = null;
     this.islands = [];
     this.ramps = [];
+    // ramps are wet and slick: slow boats still ride over them, and a boat that stalls on one slides back into the water
+    this.rampMu = 0.22;
+    this.mu = null; // friction of the surface the last contact() hit (null = the physics default)
     this.colliders = [];
     this.buoys = null;
     this.coins = null;
@@ -435,6 +438,7 @@ export class World {
   /** Penetration of a world point into solid ground (islands / ramps). Writes the push-out normal to n. */
   contact(P, n) {
     let best = 0;
+    this.mu = null;
     const h = this.groundAt(P.x, P.z);
     if (h > P.y) {
       const e = 0.6;
@@ -458,7 +462,7 @@ export class World {
       if (top <= back && top <= side) { pen = top; nx = -r.sinA * r.sy; ny = r.cosA; nz = -r.sinA * r.cy; }
       else if (back <= side) { pen = back; nx = r.sy; ny = 0; nz = r.cy; }
       else { const sg = Math.sign(u) || 1; pen = side; nx = sg * r.cy; ny = 0; nz = -sg * r.sy; }
-      if (pen > best) { best = pen; n.set(nx, ny, nz); }
+      if (pen > best) { best = pen; n.set(nx, ny, nz); this.mu = this.rampMu; }
     }
     return best;
   }

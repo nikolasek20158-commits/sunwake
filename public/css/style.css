@@ -208,7 +208,7 @@ input { -webkit-user-select: text; user-select: text; }
 .stat .bar { height: 10px; background: rgba(255,255,255,.1); transform: skewX(-14deg); overflow: hidden; }
 .stat .bar i { display: block; height: 100%; background: var(--yellow); transition: width .3s; }
 .stat .bar i.up { background: var(--green); }
-.stat .v { text-align: right; color: #dfe7ff; }
+.stat .v { text-align: right; color: #dfe7ff; white-space: nowrap; }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .swatches button { width: 30px; height: 30px; border: 2px solid rgba(255,255,255,.25); cursor: pointer; transform: skewX(-10deg); padding: 0; }
 .swatches button.on { border-color: #fff; box-shadow: 0 0 0 3px var(--yellow); }
@@ -518,7 +518,7 @@ body.touch-ui #chat-input, body.touch-ui #admin input { font-size: 16px; } /* 16
 /* very narrow screens */
 @media (max-width: 400px) {
   :root { --stick: 104px; --ex: 14px; --ey: 16px; }
-  .stat { grid-template-columns: 76px 1fr 64px; gap: 8px; font-size: 11px; }
+  .stat { grid-template-columns: 76px 1fr 76px; gap: 8px; font-size: 11px; }
   .nup-row { grid-template-columns: 70px 1fr 48px 80px; gap: 7px; font-size: 11px; }
   .menu b { font-size: 42px; }
   .logo { font-size: 58px; }

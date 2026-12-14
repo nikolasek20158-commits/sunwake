@@ -29,6 +29,12 @@ export const WAVES = RAW.map(([deg, L, A, phi]) => {
 });
 const NW = WAVES.length;
 export const MAX_HULLS = 16; // hulls (a catamaran has two) that make foam in the water (GRAPHICS: AUTO and HIGH)
+// Open boats (a skiff, the classic's cockpits) mark the screen over their insides with 1 in the stencil buffer
+// before the sea is drawn (see dryMask in fleet.js). The sea and the wake skip those pixels, so no water shows inside.
+export const DRY_STENCIL = {
+  stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
+  stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
+};
 
 export const waveState = { scale: 1 };
 
@@ -342,7 +348,7 @@ export class Water {
       uHullN: { value: 0 },
     };
     // keep sky uniforms shared (same objects) but give water its own time
-    this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, fog: false });
+    this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, fog: false, ...DRY_STENCIL });
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
