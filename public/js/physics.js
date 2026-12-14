@@ -70,7 +70,7 @@ export class BoatBody {
     this.reach = Math.max(...this.circleZ.map((z, i) => Math.abs(z) + this.circleR[i]));
     const thrust = (this.thrust = def.accel * m);
     this.cDrag = (m * (def.accel - LIN * def.top - AIR * def.top * def.top)) / (def.top * def.top);
-    this.boostThrust = thrust * 0.6 * def.nitro;
+    this.baseBoost = this.boostThrust = thrust * 0.6 * def.nitro;
     this.canBoost = def.nitro > 0;
     // per-boat hull tuning (big displacement hulls float deeper, barely plane and turn slowly)
     this.hullDepth = def.hullDepth || HULL_DEPTH;
@@ -102,13 +102,16 @@ export class BoatBody {
       }
     }
     this.jetLocal = new THREE.Vector3(0, yb + 0.05, L * 0.46);
+    this.keelY = yb; // the bottom of the hull, measured from the centre (for the jump height)
     // controls
     this.throttle = 0;
     this.steer = 0;
     this.boostWanted = false;
     this.boosting = false;
     this.nitro = 100;
-    this.nitroRegen = 5;
+    this.nitroRegen = 5;     // % of the tank refilled per second on the water
+    this.nitroAirRegen = 18; // ... and while flying
+    this.nitroDrain = 30;    // % used per second while boosting
     this.frozen = false;
     // telemetry
     this.inWater = 1;
@@ -118,11 +121,21 @@ export class BoatBody {
     this.speed = 0;
     this.grounded = 0;
     this.airTime = 0;
+    this.airHeight = 0; // while flying: how high the hull is above the water or land under it (m)
+    this.airPeak = 0;   // the highest it got on this jump
     this.capsized = 0;
     this.rollAcc = 0;
     this.pitchAcc = 0;
     this.impact = 0;
-    this.onLand = null; // callback(airTime, flips, clean)
+    this.onLand = null; // callback(airTime, flips, { height, upY }) when a jump lands
+  }
+
+  /** Garage nitro upgrades (see nitroStats in catalog.js): boost power, how fast the tank empties and refills. */
+  tuneNitro(st) {
+    this.boostThrust = this.baseBoost * st.power;
+    this.nitroDrain = st.drain;
+    this.nitroRegen = st.regen;
+    this.nitroAirRegen = st.airRegen;
   }
 
   setPose(x, z, yaw, t) {
@@ -135,6 +148,8 @@ export class BoatBody {
     this.prevPos.copy(this.pos);
     this.prevQuat.copy(this.quat);
     this.airTime = 0;
+    this.airHeight = 0;
+    this.airPeak = 0;
     this.capsized = 0;
     this.updateAxes();
   }
@@ -290,19 +305,26 @@ export class BoatBody {
     this.updateAxes();
     this.fwdSpeed = vel.dot(this.forward);
     this.speed = vel.length();
-    if (this.boosting) this.nitro = Math.max(0, this.nitro - 30 * dt);
+    if (this.boosting) this.nitro = Math.max(0, this.nitro - this.nitroDrain * dt);
     else this.nitro = Math.min(100, this.nitro + this.nitroRegen * dt);
     if (airborne) {
       this.airTime += dt;
-      this.nitro = Math.min(100, this.nitro + 18 * dt);
+      this.nitro = Math.min(100, this.nitro + this.nitroAirRegen * dt);
       this.rollAcc += w.dot(this.forward) * dt;
       this.pitchAcc += w.dot(this.rightV) * dt;
+      // how high the bottom of the hull is above whatever is under it: the waves, or an island
+      sampleWater(pos.x, pos.z, t, ws);
+      const below = world ? Math.max(ws.h, world.groundAt(pos.x, pos.z)) : ws.h;
+      this.airHeight = Math.max(0, pos.y + this.keelY - below);
+      if (this.airHeight > this.airPeak) this.airPeak = this.airHeight;
     } else {
       if (this.airTime > 0.45 && this.onLand) {
         const flips = Math.floor(Math.abs(this.rollAcc) / (Math.PI * 1.7)) + Math.floor(Math.abs(this.pitchAcc) / (Math.PI * 1.7));
-        this.onLand(this.airTime, flips, this.upV.y > 0.5);
+        this.onLand(this.airTime, flips, { height: this.airPeak, upY: this.upV.y });
       }
       this.airTime = 0;
+      this.airHeight = 0;
+      this.airPeak = 0;
       this.rollAcc = 0;
       this.pitchAcc = 0;
     }

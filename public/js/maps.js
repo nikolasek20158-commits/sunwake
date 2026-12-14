@@ -49,6 +49,9 @@ export const RACE_MAP = {
   ],
   mountains: MOUNTAINS,
   showcase: { x: 28, z: 105, yaw: 0.25 },
+  // the 50 m yacht is too long for the spot by the start line (it would sit across the buoys and the arch),
+  // so in the menus and the garage it floats in open water a little further out, 32 m clear of everything
+  showcaseBig: { x: 67, z: 90, yaw: 0.25 },
 };
 
 function genArchipelago() {

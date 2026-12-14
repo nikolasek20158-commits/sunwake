@@ -56,14 +56,15 @@ export const PAINTS = [
 ];
 
 export const DIFFICULTIES = {
-  rookie: { id: 'rookie', name: 'ROOKIE', rewards: [400, 250, 150, 60], boats: ['skipper', 'skipper', 'skipper', 'skipper', 'skipper'], skill: [0.86, 0.95] },
-  pro: { id: 'pro', name: 'PRO', rewards: [1000, 600, 350, 120], boats: ['coral', 'reef', 'coral', 'reef', 'coral'], skill: [0.88, 0.96] },
-  legend: { id: 'legend', name: 'LEGEND', rewards: [2500, 1500, 800, 250], boats: ['marlin', 'typhoon', 'marlin', 'typhoon', 'aurora'], skill: [0.9, 0.98] },
+  // prize money (1st, 2nd, 3rd, the rest), about a quarter more than before the nitro upgrades came in
+  rookie: { id: 'rookie', name: 'ROOKIE', rewards: [500, 320, 200, 80], boats: ['skipper', 'skipper', 'skipper', 'skipper', 'skipper'], skill: [0.86, 0.95] },
+  pro: { id: 'pro', name: 'PRO', rewards: [1250, 750, 450, 150], boats: ['coral', 'reef', 'coral', 'reef', 'coral'], skill: [0.88, 0.96] },
+  legend: { id: 'legend', name: 'LEGEND', rewards: [3100, 1900, 1000, 320], boats: ['marlin', 'typhoon', 'marlin', 'typhoon', 'aurora'], skill: [0.9, 0.98] },
 };
 export const LAP_OPTIONS = [1, 3, 5];
 export const LAP_MULT = { 1: 0.45, 3: 1, 5: 1.6 };
-export const MP_REWARDS = [800, 500, 350, 250, 200, 150, 120, 100];
-export const MP_DNF_REWARD = 60;
+export const MP_REWARDS = [1000, 650, 450, 320, 250, 200, 150, 120];
+export const MP_DNF_REWARD = 80;
 
 export const BOT_NAMES = [
   'Captain Kelp', 'Salty Sam', 'Wavey Davey', 'Nova Fin', 'Jet Jessie', 'Coral Cody',
@@ -120,6 +121,44 @@ export function cleanYacht(y, owner = '') {
   return { name, style, color };
 }
 
-export function stuntCash(air, flips) {
-  return Math.min(250, Math.round(Math.max(0, air - 0.8) * 20) + flips * 60);
+/* ---- jumps: cash for the time in the air and how high the hull got above the water (or land) under it */
+export const STUNT_MAX = 600;
+/** Cash for one jump. Hops under 0.9 s pay nothing; a wipeout (the boat lands flipped over) pays half. */
+export function stuntCash(air, height = 0, flips = 0, wipe = false) {
+  air = Number(air) || 0;
+  height = Number(height) || 0;
+  flips = Math.max(0, Math.floor(Number(flips) || 0));
+  if (air < 0.9 && flips === 0) return 0;
+  const raw = Math.max(0, air - 0.6) * 30 + Math.max(0, height - 1.5) * 7 + flips * 75;
+  const cash = Math.min(STUNT_MAX, Math.round(raw / 5) * 5);
+  return wipe ? Math.round(cash / 10) * 5 : cash; // half, still a round number
+}
+
+/* ---- nitro upgrades, bought in the garage: every boat with nitro has its own three levels (0 to NITRO_MAX) */
+export const NITRO_MAX = 5;
+export const NITRO_UPS = [
+  { id: 'power', name: 'POWER', info: 'How hard the boost pushes' },
+  { id: 'time', name: 'DURATION', info: 'How long a full tank of nitro lasts' },
+  { id: 'charge', name: 'RECHARGE', info: 'How fast an empty tank fills up again' },
+];
+const NITRO_PRICES = [250, 450, 700, 1000, 1400]; // levels 1 to 5, before the boat's class is counted
+/** Price of a level (1 to 5): faster, pricier boats cost more to tune. 0 = no such level. */
+export function nitroUpCost(def, level) {
+  const base = NITRO_PRICES[level - 1];
+  if (!base || !def || !(def.nitro > 0)) return 0;
+  return Math.round((base * (1 + def.price / 15000)) / 50) * 50;
+}
+/** A boat's [power, duration, recharge] levels, read from a profile's upgrades (missing or bad values count as 0). */
+export function nitroLevels(ups, boat) {
+  const a = ups && typeof ups === 'object' ? ups[boat] : null;
+  return [0, 1, 2].map((i) => (Array.isArray(a) && Number.isInteger(a[i]) ? Math.max(0, Math.min(NITRO_MAX, a[i])) : 0));
+}
+/**
+ * What the levels do. power: boost push multiplier (+10% a level). drain: % of the tank used per second
+ * (a full tank lasts 3.3 s, up to 6 s). regen / airRegen: % refilled per second on the water / in the air
+ * (empty to full in 20 s, down to 10 s).
+ */
+export function nitroStats(lv) {
+  const [p, t, c] = Array.isArray(lv) ? lv : [0, 0, 0];
+  return { power: 1 + 0.1 * p, drain: 30 / (1 + 0.16 * t), regen: 5 * (1 + 0.2 * c), airRegen: 18 * (1 + 0.2 * c) };
 }

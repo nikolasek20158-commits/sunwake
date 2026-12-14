@@ -214,6 +214,16 @@ input { -webkit-user-select: text; user-select: text; }
 .swatches button.on { border-color: #fff; box-shadow: 0 0 0 3px var(--yellow); }
 .swatches button.def { background: linear-gradient(135deg, #fff 0 45%, #e8322d 45% 55%, #1f6fd1 55%); }
 .swatches button:disabled { opacity: .35; cursor: default; }
+/* nitro upgrades: three rows of level pips with a buy button */
+.nup { display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
+.nup-rows { display: flex; flex-direction: column; gap: 7px; }
+.nup-row { display: grid; grid-template-columns: 96px 1fr 58px 98px; gap: 12px; align-items: center; font-size: 12px; font-weight: 700; letter-spacing: .12em; }
+.nup-row .pips { display: flex; gap: 4px; }
+.nup-row .pips i { flex: 1; height: 10px; background: rgba(255,255,255,.1); transform: skewX(-14deg); }
+.nup-row .pips i.on { background: var(--cyan); box-shadow: 0 0 8px rgba(56,225,255,.5); }
+.nup-row .v { text-align: right; color: #dfe7ff; white-space: nowrap; }
+.nup-row .mini { text-align: center; }
+.nup-row .mini.max { background: none; border-color: rgba(56,225,255,.5); color: var(--cyan); opacity: 1; }
 
 /* ---------- lists (friends / lobby) ---------- */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -288,6 +298,15 @@ input { -webkit-user-select: text; user-select: text; }
 #hud-pops { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .popup { font: 400 30px/1 var(--display); color: var(--yellow); text-shadow: 0 3px 0 rgba(0,0,0,.35); letter-spacing: .03em; animation: rise 1.6s ease-out forwards; }
 .popup.cy { color: var(--cyan); }
+.popup.red { color: var(--red); }
+/* the jump meter: seconds in the air and metres up */
+#hud-air { display: flex; gap: 20px; padding: 6px 16px 4px; background: rgba(6,18,48,.6); border-left: 3px solid var(--cyan); opacity: 0; transform: translateY(-6px); transition: opacity .15s, transform .15s; }
+#hud-air.show { opacity: 1; transform: none; }
+#hud-air .am { display: flex; align-items: baseline; gap: 6px; }
+#hud-air b { font: 400 40px/1 var(--display); color: #fff; min-width: 2.2ch; text-align: right; }
+#hud-air span { font-weight: 700; font-size: 12px; letter-spacing: .14em; color: var(--cyan); }
+#hud-air.landed { border-left-color: var(--yellow); }
+#hud-air.landed b { color: var(--yellow); }
 @keyframes rise { 0% { opacity: 0; transform: translateY(16px) scale(.8); } 15% { opacity: 1; transform: translateY(0) scale(1.05); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
 .hud-help { position: absolute; left: calc(var(--sal) + 28px); bottom: calc(var(--sab) + 22px); font-size: 11px; letter-spacing: .12em; color: rgba(255,255,255,.6); text-transform: uppercase; }
 
@@ -431,6 +450,9 @@ body.touch-ui .speed b { font-size: clamp(36px, 8.5vmin, 64px); }
 body.touch-ui .speed span { margin: 0; font-size: 10px; }
 body.touch-ui .hud-center { top: calc(var(--sat) + 70px); }
 body.touch-ui #hud-pops { top: 40%; }
+body.touch-ui #hud-air { padding: 4px 12px 3px; gap: 14px; }
+body.touch-ui #hud-air b { font-size: 28px; }
+body.touch-ui #hud-air span { font-size: 10px; }
 body.touch-ui.hud-on #chat { left: calc(var(--sal) + 14px); bottom: calc(var(--sab) + var(--ey) + var(--stick) + 30px); width: min(330px, 52vw); }
 body.touch-ui.hud-on #chat-log { max-height: 28vh; overflow: hidden; justify-content: flex-end; }
 body.touch-ui.chatting #chat-input { position: fixed; z-index: 60; top: calc(var(--sat) + 10px); left: 50%; transform: translateX(-50%); width: min(520px, 92vw); }
@@ -497,6 +519,7 @@ body.touch-ui #chat-input, body.touch-ui #admin input { font-size: 16px; } /* 16
 @media (max-width: 400px) {
   :root { --stick: 104px; --ex: 14px; --ey: 16px; }
   .stat { grid-template-columns: 76px 1fr 64px; gap: 8px; font-size: 11px; }
+  .nup-row { grid-template-columns: 70px 1fr 48px 80px; gap: 7px; font-size: 11px; }
   .menu b { font-size: 42px; }
   .logo { font-size: 58px; }
 }

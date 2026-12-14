@@ -10,7 +10,7 @@ import { Spray, Wake } from './effects.js';
 import { Minimap } from './minimap.js';
 import { input, pollInput, consume, clearPressed, touchFeedback } from './input.js';
 import { waterHeight, WAVE_PERIOD } from './water.js';
-import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash, raceBoatOf } from './catalog.js';
+import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash, raceBoatOf, nitroLevels, nitroStats } from './catalog.js';
 import { clamp, lerp, fmtTime, fmtMoney, ordinal, mulberry32, el } from './util.js';
 
 const H = 1 / 120;              // physics step (s)
@@ -134,6 +134,9 @@ export class Game {
     this.coinsGot = 0;
     this.hitCool = 0;
     this.wasBoosting = false;
+    this.landing = null;  // a jump that just landed, watched for a moment to see if the boat flips over
+    this.airOn = false;   // the jump meter is showing
+    this.airUntil = 0;    // ... until then, with a landed jump's final numbers
     const $ = (id) => document.getElementById(id);
     this.hudEl = $('hud');
     this.hud = {
@@ -141,6 +144,7 @@ export class Game {
       standings: $('hud-standings'), mode: $('hud-mode'), money: $('hud-money'), coins: $('hud-coins'),
       players: $('hud-players'), big: $('hud-big'), msg: $('hud-msg'), speed: $('hud-speed'), nitro: $('hud-nitro'),
       pops: $('hud-pops'), help: $('hud-help'), boost: $('boost-fx'),
+      air: $('hud-air'), airT: $('hud-air-t'), airH: $('hud-air-h'), airHl: $('hud-air-hl'),
     };
   }
 
@@ -220,6 +224,8 @@ export class Game {
     this.hud.big.classList.remove('show', 'go');
     this.labels.textContent = '';
     this.wasBoosting = false;
+    this.landing = null;
+    this.hideAir();
   }
 
   loadMap(map) {
@@ -231,7 +237,9 @@ export class Game {
   makePlayer(profile, race = false) {
     const boat = race ? raceBoatOf(profile.boat, profile.boats) : profile.boat;
     const b = new Boat(this.scene, { id: 'me', name: profile.name, kind: 'player', boat, paint: profile.paints[boat] ?? -1, number: profile.number, yacht: profile.yacht });
-    b.body.onLand = (air, flips, clean) => this.onLand(b, air, flips, clean);
+    // the nitro upgrades bought for this boat in the garage
+    if (b.body.canBoost) b.body.tuneNitro(nitroStats(nitroLevels(profile.nitroUps, boat)));
+    b.body.onLand = (air, flips, info) => this.onLand(b, air, flips, info);
     this.player = b;
     this.boats.push(b);
     return b;
@@ -264,6 +272,9 @@ export class Game {
     const sc = (BOAT_BY_ID[boat] && BOAT_BY_ID[boat].length > 20 && m.showcaseBig) || m.showcase || m.spawn;
     this.show = new Boat(this.scene, { id: 'show', kind: 'show', boat, paint, number, yacht });
     this.show.place(sc.x, sc.z, sc.yaw || 0, this.tw);
+    // the yacht has a spot of its own: cut the camera straight there instead of sweeping it across empty water
+    const T = this.orbit.target;
+    if (Math.hypot(T.x - sc.x, T.z - sc.z) > 20) T.copy(this.show.body.pos);
   }
 
   /** Live preview while the owner types the yacht's name: repaint the lettering, no rebuild. */
@@ -800,29 +811,66 @@ export class Game {
     this.chase.shake = Math.max(this.chase.shake, Math.min(1, v / 8));
   }
 
-  onLand(b, air, flips, clean) {
+  onLand(b, air, flips, info) {
     this.splash(b, Math.min(1, air / 2));
     if (b !== this.player) return;
     this.sound.play('splash', Math.min(1.2, air / 1.5));
-    if (!clean) { this.msg('WIPEOUT!', true, 1.5); return; }
-    if (air < 1.0 && flips === 0) return;
-    const label = flips > 1 ? `${flips}x FLIP!` : flips === 1 ? 'FLIP!' : air > 2.2 ? 'HUGE AIR!' : 'BIG AIR!';
-    if (this.mode === 'free' && stuntCash(air, flips) > 0) {
-      this.net.request('stunt', { air: Math.round(Math.min(air, 12) * 100) / 100, flips: Math.min(flips, 6) }).then((res) => {
-        if (res.cash > 0) {
-          this.popup(`${label} +$${res.cash}`);
-          this.sound.play('cash');
-          this.app.setMoney(res.money);
-        } else this.popup(label, true);
-      }).catch(() => this.popup(label, true));
-      return;
+    if (this.landing) this.judgeLanding(this.landing.minUp < -0.25); // bounced into another jump: settle the last one first
+    if (air < 0.9 && flips === 0) return; // just a hop over a wave
+    const height = (info && info.height) || 0;
+    // keep the final numbers up, and watch the boat for a moment: only flipping over counts as a bad landing
+    this.landing = { air, flips, height, t: 0, minUp: info ? info.upY : 1 };
+    this.showAir(air, height, true);
+    this.airUntil = this.clock + 2.2;
+  }
+
+  /** Called a moment after a jump lands: pays for it (half for a wipeout) and shows how it went. */
+  judgeLanding(wipe) {
+    const L = this.landing;
+    this.landing = null;
+    if (!L) return;
+    const { air, flips, height } = L;
+    const label = wipe ? 'WIPEOUT!' : flips > 1 ? `${flips}x FLIP!` : flips === 1 ? 'FLIP!' : air > 2.2 ? 'HUGE AIR!' : 'BIG AIR!';
+    if (wipe) { // the red banner: only when the boat really flips over
+      this.msg('WIPEOUT · HALF CASH', true, 1.8);
+      this.wipeUntil = this.clock + 1.3; // shown a moment before "PRESS R TO FLIP BACK" takes its place
     }
-    this.popup(label, true);
+    const p = this.player;
+    if (!p || p.driver || stuntCash(air, height, flips, wipe) <= 0) { this.popup(label, true, wipe); return; }
+    this.net.request('stunt', { air: r2(Math.min(air, 12)), height: r2(Math.min(height, 150)), flips: Math.min(flips, 6), wipe }).then((res) => {
+      if (res.cash > 0) {
+        this.popup(`${label} +$${res.cash}`, false, wipe);
+        this.sound.play('cash');
+        this.app.setMoney(res.money);
+        if (this.hudOn) this.updateHud(true);
+      } else this.popup(label, true, wipe);
+    }).catch(() => this.popup(label, true, wipe));
+  }
+
+  /** The jump meter: seconds in the air and metres up (live while flying, then the jump's peak). */
+  showAir(t, h, landed) {
+    const H = this.hud;
+    if (!H.air) return;
+    const ts = t.toFixed(1), hs = h.toFixed(1);
+    if (H.airT.textContent !== ts) H.airT.textContent = ts;
+    if (H.airH.textContent !== hs) H.airH.textContent = hs;
+    const hl = landed ? 'M PEAK' : 'M HIGH';
+    if (H.airHl.textContent !== hl) H.airHl.textContent = hl;
+    if (!this.airOn) { this.airOn = true; H.air.classList.add('show'); }
+    H.air.classList.toggle('landed', landed);
+  }
+
+  hideAir() {
+    this.airOn = false;
+    this.airUntil = 0;
+    if (this.hud.air) this.hud.air.classList.remove('show', 'landed');
   }
 
   resetPlayer() {
     const p = this.player;
     if (!p || p.driver) return;
+    // reset straight after a jump: settle it first (a wipeout if the boat went over or is lying on its side)
+    if (this.landing) this.judgeLanding(this.landing.minUp < -0.25 || p.body.capsized > 0.3 || p.body.upV.y < 0.2);
     if (this.race && p.racer) {
       this.respawnRacer(p);
     } else {
@@ -881,7 +929,7 @@ export class Game {
         if (B.inWater > 0.5 && B.upV.y > 0.8 && this.world.groundAt(B.pos.x, B.pos.z) < (p.size > 1.5 ? -4 : -2)) p.lastSafe = { x: B.pos.x, z: B.pos.z, yaw: B.yaw };
       }
       if (B.capsized > 2.5 && !p.driver) { this.resetPlayer(); this.msg('FLIPPED · RESET', true, 1.5); }
-      else if (B.capsized > 0.8) this.msg('PRESS R TO FLIP BACK', true, 0.3);
+      else if (B.capsized > 0.8 && this.clock > (this.wipeUntil || 0)) this.msg('PRESS R TO FLIP BACK', true, 0.3);
       const r = p.racer;
       if (race && race.started && r && !r.finished) {
         if (r.missed) this.msg('MISSED A GATE · TURN BACK OR PRESS R', true, 0.3);
@@ -892,6 +940,18 @@ export class Game {
       if (B.boosting && !this.wasBoosting) this.sound.play('boost');
       this.wasBoosting = B.boosting;
       this.hud.boost.classList.toggle('on', B.boosting);
+      // a landed jump: a wipeout only if the boat ends up upside down, or lying on its side in the water
+      const L = this.landing;
+      if (L) {
+        L.t += dt;
+        L.minUp = Math.min(L.minUp, B.upV.y);
+        const flipped = L.minUp < -0.25 || B.capsized > 0.5; // went over past its side, or lies on it in the water
+        const upright = L.t > 0.3 && B.upV.y > 0.75;          // back on its belly (a nose-dive that came back is fine)
+        if (flipped || upright || L.t > 2) this.judgeLanding(flipped || B.upV.y < 0.2);
+      }
+      // the jump meter
+      if (B.airTime > 0.35) { this.airUntil = 0; this.showAir(B.airTime, B.airHeight, false); }
+      else if (this.airOn && (!this.airUntil || this.clock > this.airUntil)) this.hideAir();
     } else this.hud.boost.classList.remove('on');
 
     if (this.msgUntil && this.clock > this.msgUntil) {
@@ -1123,8 +1183,8 @@ export class Game {
     if (go) e.classList.add('go');
   }
 
-  popup(text, cyan = false) {
-    const e = el('div', { class: 'popup' + (cyan ? ' cy' : ''), text });
+  popup(text, cyan = false, red = false) {
+    const e = el('div', { class: 'popup' + (red ? ' red' : cyan ? ' cy' : ''), text });
     this.hud.pops.append(e);
     setTimeout(() => e.remove(), 1700);
   }

@@ -11,6 +11,7 @@ import {
   BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, START_MONEY, COIN_VALUE, MAX_ROOM,
   MP_REWARDS, MP_DNF_REWARD, MIN_LAP_SECONDS, BOT_NAMES, rewardFor, validUsername, stuntCash,
   raceBoatOf, cleanYacht, cleanYachtName, YACHT_STYLES, YACHT_COLORS,
+  NITRO_UPS, NITRO_MAX, nitroUpCost, nitroLevels,
 } from './public/js/catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -166,7 +167,7 @@ function backupBody(key) {
     user: {
       name: u.name, salt: u.salt, hash: u.hash, tokens: u.tokens, money: u.money, boats: u.boats, boat: u.boat,
       paints: u.paints, friends: u.friends, inReq: u.inReq, outReq: u.outReq, stats: u.stats, number: u.number, created: u.created,
-      yacht: u.yacht || null,
+      yacht: u.yacht || null, nitroUps: u.nitroUps || {},
     },
     lap: lap ? { time: lap.time, boat: lap.boat } : null,
   };
@@ -223,6 +224,11 @@ function cleanUser(B) {
     for (const [id, col] of Object.entries(B.paints)) if (boats.includes(id) && Number.isInteger(col) && col >= -1 && col < PAINTS.length) paints[id] = col;
   }
   const st = B.stats && typeof B.stats === 'object' ? B.stats : {};
+  const nitroUps = {};
+  for (const id of boats) {
+    const lv = nitroLevels(B.nitroUps, id);
+    if (BOAT_BY_ID[id].nitro > 0 && lv.some((v) => v > 0)) nitroUps[id] = lv;
+  }
   return {
     name: B.name, salt: B.salt, hash: B.hash,
     tokens: Array.isArray(B.tokens) ? B.tokens.filter((t) => typeof t === 'string' && t.length === 48 && HEX.test(t)).slice(-6) : [],
@@ -232,6 +238,7 @@ function cleanUser(B) {
     number: Number.isInteger(B.number) && B.number >= 1 && B.number <= 99 ? B.number : 1,
     created: B.created,
     yacht: boats.includes('yacht') ? cleanYacht(B.yacht, B.name) : null,
+    nitroUps,
   };
 }
 
@@ -291,7 +298,7 @@ function newUser(name, password) {
   const num = parseInt(crypto.createHash('md5').update(name.toLowerCase()).digest('hex').slice(0, 6), 16);
   return {
     name, salt, hash: hashPassword(password, salt), tokens: [],
-    money: START_MONEY, boats: ['skipper'], boat: 'skipper', paints: {},
+    money: START_MONEY, boats: ['skipper'], boat: 'skipper', paints: {}, nitroUps: {},
     friends: [], inReq: [], outReq: [],
     stats: { races: 0, wins: 0, podiums: 0, coins: 0, earned: 0 },
     number: 1 + (num % 99),
@@ -302,7 +309,7 @@ function newUser(name, password) {
 function profileOf(u) {
   return {
     name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number,
-    yacht: u.yacht || null,
+    yacht: u.yacht || null, nitroUps: u.nitroUps || {},
     admin: ADMINS.has(u.name.toLowerCase()),
   };
 }
@@ -777,6 +784,25 @@ const handlers = {
     save();
     return { profile: profileOf(u) };
   },
+  /** Buy the next level of a boat's nitro power, duration or recharge. */
+  nitroUp(c, { boat, stat }) {
+    const u = me(c);
+    const def = BOAT_BY_ID[boat];
+    if (!def || !u.boats.includes(boat)) fail('You do not own that boat');
+    if (!(def.nitro > 0)) fail(`The ${def.name} has no nitro`);
+    const i = NITRO_UPS.findIndex((s) => s.id === stat);
+    if (i < 0) fail('Unknown upgrade');
+    const lv = nitroLevels(u.nitroUps, boat);
+    if (lv[i] >= NITRO_MAX) fail('That one is already maxed out');
+    const cost = nitroUpCost(def, lv[i] + 1);
+    if (u.money < cost) fail(`You need $${(cost - u.money).toLocaleString('en-US')} more`);
+    u.money -= cost;
+    lv[i]++;
+    if (!u.nitroUps || typeof u.nitroUps !== 'object') u.nitroUps = {};
+    u.nitroUps[boat] = lv;
+    save();
+    return { profile: profileOf(u), level: lv[i], cost };
+  },
 
   /* ---------- solo money */
   raceBegin(c) {
@@ -815,13 +841,18 @@ const handlers = {
     save();
     return { cash: COIN_VALUE, money: u.money };
   },
-  stunt(c, { air, flips }) {
+  /** A jump landed: air time (s), the highest the hull got (m), flips, and whether it was a wipeout (pays half). */
+  stunt(c, { air, height, flips, wipe }) {
     const u = me(c);
     const now = Date.now();
     if (!num(air, 0, 12) || !Number.isInteger(flips) || flips < 0 || flips > 6) return { cash: 0 };
-    if (now - (c.lastStunt || 0) < 1500) return { cash: 0 };
+    // one jump at a time: two can't be paid closer together than the second one's flight took
+    // (less a little: the client settles a landing up to ~1 s after touchdown, so close jumps can bunch up)
+    if (now - (c.lastStunt || 0) < Math.max(300, air * 1000 - 1200)) return { cash: 0 };
     c.lastStunt = now;
-    const cash = stuntCash(air, flips);
+    // a jump this long can't go higher than this (even dropping off an island)
+    const h = num(height, 0, 150) ? Math.min(height, 1.25 * air * air + 15) : 0;
+    const cash = stuntCash(air, h, flips, wipe === true);
     if (cash <= 0) return { cash: 0 };
     u.money += cash;
     u.stats.earned += cash;

@@ -11,6 +11,7 @@ import { RACE_MAP } from './maps.js';
 import { showScreen, setHidden, toast, seg, icon, MEDAL_COLORS, miniBtn, invitePopup } from './ui.js';
 import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, MAX_ROOM, rewardFor, validUsername } from './catalog.js';
 import { YACHT_NAME_MAX, YACHT_STYLES, YACHT_COLORS, cleanYachtName, raceBoatOf } from './catalog.js';
+import { NITRO_UPS, NITRO_MAX, nitroUpCost, nitroLevels, nitroStats } from './catalog.js';
 import { YACHT_FONTS, inkCss, yachtText } from './yacht.js';
 import { fmtMoney, fmtTime, ordinal, clamp, el } from './util.js';
 
@@ -624,11 +625,12 @@ function renderGarage() {
   $('gar-owned').textContent = `${p.boats.length}/${BOATS.length}`;
   $('gar-name').textContent = b.name;
   $('gar-tag').textContent = b.tag + (owned ? (b.named && p.yacht ? ` · “${yachtText(p.yacht)}”` : '') : ` · ${fmtMoney(b.price)}`);
+  const nitroOf = (d) => d.nitro * nitroStats(nitroLevels(p.nitroUps, d.id)).power; // counting the boat's POWER upgrades
   const stats = [
     ['SPEED', b.top / 52, `${Math.round(b.top * 3.6)} KM/H`, b.top > cur.top],
     ['ACCEL', b.accel / 16, `${(b.top / b.accel).toFixed(1)} S`, b.accel > cur.accel],
     ['HANDLING', (b.turn * b.grip) / 1.45, `${Math.round(b.turn * b.grip * 70)}`, b.turn * b.grip > cur.turn * cur.grip + 1e-6],
-    ['NITRO', b.nitro / 1.5, b.nitro ? `${Math.round(b.nitro * 100)}%` : 'NONE', b.nitro > cur.nitro],
+    ['NITRO', nitroOf(b) / 1.5, b.nitro ? `${Math.round(nitroOf(b) * 100)}%` : 'NONE', nitroOf(b) > nitroOf(cur) + 1e-6],
   ];
   const box = $('gar-stats');
   box.textContent = '';
@@ -639,6 +641,7 @@ function renderGarage() {
       el('span', { class: 'v', text: val }),
     ]));
   }
+  renderNitroUps(b, owned);
   const paint = owned ? paintOf(b.id) : -1;
   const sw = $('gar-paints');
   sw.textContent = '';
@@ -658,20 +661,69 @@ function renderGarage() {
   if (owned && p.boat === b.id) {
     txt.textContent = 'SELECTED';
     act.disabled = true;
-    hint.textContent = (b.named ? 'This is your yacht. Change its name and lettering above!' : 'This is your boat. Pick a paint job above!') + free;
+    hint.textContent = (b.named ? 'This is your yacht. Change its name and lettering above!' : 'This is your boat. Upgrade its nitro and pick a paint job above!') + free;
   } else if (owned) {
     txt.textContent = 'SELECT BOAT';
     act.disabled = false;
-    hint.textContent = 'You own this boat.' + free;
+    hint.textContent = 'You own this boat.' + (b.nitro > 0 ? ' Its nitro upgrades stay with it.' : '') + free;
   } else {
     txt.textContent = 'BUY · ' + fmtMoney(b.price);
     act.disabled = p.money < b.price;
     hint.textContent = (p.money < b.price
-      ? `You need ${fmtMoney(b.price - p.money)} more. Win races and grab coins and stunts in Free Roam!`
-      : 'You can afford this one!') + free + (b.named ? ' You get to name it when you buy it.' : '');
+      ? `You need ${fmtMoney(b.price - p.money)} more. Win races, grab coins and jump ramps for cash!`
+      : 'You can afford this one!') + free + (b.named ? ' You get to name it when you buy it.' : b.nitro > 0 ? ' Once it is yours, you can upgrade its nitro here.' : '');
   }
   // while the naming panel is open, keep showing the name being typed
   game.setShowBoat(b.id, paint, p.number, app.yn ? ynValue() : p.yacht);
+}
+
+/** Nitro upgrades for an owned boat with nitro (every boat but the yacht): POWER, DURATION and RECHARGE, 5 levels each. */
+function renderNitroUps(b, owned) {
+  const show = owned && b.nitro > 0;
+  setHidden('gar-nitro', !show);
+  if (!show) return;
+  const p = app.profile;
+  const lv = nitroLevels(p.nitroUps, b.id);
+  const st = nitroStats(lv);
+  // boost push, how long a full tank lasts, how long an empty one takes to fill up
+  const vals = [`+${Math.round((st.power - 1) * 100)}%`, `${(100 / st.drain).toFixed(1)} S`, `${Math.round(100 / st.regen)} S`];
+  const rows = $('gar-nitro-rows');
+  rows.textContent = '';
+  NITRO_UPS.forEach((u, i) => {
+    const cost = lv[i] < NITRO_MAX ? nitroUpCost(b, lv[i] + 1) : 0;
+    const btn = el('button', {
+      type: 'button', class: 'mini ' + (cost ? 'go' : 'max'), text: cost ? '+ ' + fmtMoney(cost) : 'MAX',
+      title: cost ? `${u.info}: level ${lv[i] + 1} for ${fmtMoney(cost)}` : `${u.info}: fully upgraded`,
+      'aria-label': cost ? `Upgrade nitro ${u.name.toLowerCase()} to level ${lv[i] + 1} for ${fmtMoney(cost)}` : `Nitro ${u.name.toLowerCase()} is maxed out`,
+    });
+    btn.disabled = !cost || p.money < cost || !!app.nupBusy;
+    if (cost) btn.addEventListener('click', () => buyNitroUp(b, i));
+    rows.append(el('div', { class: 'nup-row', title: u.info }, [
+      el('span', { text: u.name }),
+      el('span', { class: 'pips', 'aria-label': `Level ${lv[i]} of ${NITRO_MAX}` }, Array.from({ length: NITRO_MAX }, (_, k) => el('i', { class: k < lv[i] ? 'on' : null }))),
+      el('span', { class: 'v', text: vals[i] }),
+      btn,
+    ]));
+  });
+}
+
+async function buyNitroUp(b, i) {
+  if (app.nupBusy) return;
+  const u = NITRO_UPS[i];
+  app.nupBusy = true;
+  renderGarage();
+  try {
+    const res = await net.request('nitroUp', { boat: b.id, stat: u.id });
+    app.profile = res.profile;
+    updateTopbar();
+    sound.play('cash');
+    toast(`${b.name}: NITRO ${u.name} is now level ${res.level}!`, 'money');
+  } catch (e) {
+    toast(e.message, 'err');
+    sound.play('error');
+  }
+  app.nupBusy = false;
+  if (app.screen === 'garage') renderGarage();
 }
 
 $('gar-prev').addEventListener('click', () => { app.garageIdx = (app.garageIdx + BOATS.length - 1) % BOATS.length; renderGarage(); });

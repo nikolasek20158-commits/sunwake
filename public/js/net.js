@@ -2,6 +2,7 @@
 import {
   BOAT_BY_ID, PAINTS, DIFFICULTIES, LAP_OPTIONS, START_MONEY, COIN_VALUE, MIN_LAP_SECONDS,
   rewardFor, validUsername, stuntCash, raceBoatOf, cleanYacht, cleanYachtName, YACHT_STYLES, YACHT_COLORS,
+  NITRO_UPS, NITRO_MAX, nitroUpCost, nitroLevels,
 } from './catalog.js';
 
 export class Net {
@@ -166,7 +167,7 @@ class LocalBackend {
   save() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.db)); } catch { /* storage full */ } }
   fail(msg) { throw new Error(msg); }
   me() { return this.db.users[this.key]; }
-  profile(u = this.me()) { return { name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number, yacht: u.yacht || null }; }
+  profile(u = this.me()) { return { name: u.name, money: u.money, boats: u.boats, boat: u.boat, paints: u.paints, stats: u.stats, number: u.number, yacht: u.yacht || null, nitroUps: u.nitroUps || {} }; }
   auth(key) {
     this.key = key;
     const token = 'local:' + key;
@@ -237,6 +238,22 @@ class LocalBackend {
         this.save();
         return { profile: this.profile() };
       },
+      nitroUp: () => {
+        const u = this.me(), def = BOAT_BY_ID[m.boat];
+        if (!def || !u.boats.includes(m.boat)) this.fail('You do not own that boat');
+        if (!(def.nitro > 0)) this.fail(`The ${def.name} has no nitro`);
+        const i = NITRO_UPS.findIndex((s) => s.id === m.stat);
+        if (i < 0) this.fail('Unknown upgrade');
+        const lv = nitroLevels(u.nitroUps, m.boat);
+        if (lv[i] >= NITRO_MAX) this.fail('That one is already maxed out');
+        const cost = nitroUpCost(def, lv[i] + 1);
+        if (u.money < cost) this.fail(`You need $${(cost - u.money).toLocaleString('en-US')} more`);
+        u.money -= cost;
+        lv[i]++;
+        u.nitroUps = { ...(u.nitroUps || {}), [m.boat]: lv };
+        this.save();
+        return { profile: this.profile(), level: lv[i], cost };
+      },
       raceBegin: () => { this.soloStart = Date.now(); return {}; },
       raceResult: () => {
         const u = this.me();
@@ -273,7 +290,8 @@ class LocalBackend {
       },
       stunt: () => {
         const u = this.me();
-        const cash = stuntCash(Math.min(12, +m.air || 0), Math.min(6, m.flips | 0));
+        const air = Math.min(12, +m.air || 0);
+        const cash = stuntCash(air, Math.min(+m.height || 0, 1.25 * air * air + 15), Math.min(6, m.flips | 0), m.wipe === true);
         if (cash <= 0) return { cash: 0 };
         u.money += cash;
         u.stats.earned += cash;
