@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { World } from './world.js';
 import { setBoatQuality } from './models.js';
 import { Graphics } from './perf.js';
+import { setupSettings } from './settings.js';
 import { Game } from './game.js';
 import { Net } from './net.js';
 import { Sound } from './audio.js';
@@ -62,19 +63,23 @@ const net = new Net();
 const game = new Game({ renderer, scene, camera, world, sound, net, app });
 const touchUI = setupTouch($('touch')); // joysticks on phones and tablets
 game.warmUp();
+const settings = setupSettings({ renderer, scene, camera, world, game, gfx, sound, app, onChange: () => renderMenu() });
+let booted = false; // HYPER REALISTIC takes a moment to get ready: the loading screen stays until then
+settings.boot().finally(() => { booted = true; });
 
 let last = performance.now(), frames = 0, errors = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.max(0, (now - last) / 1000);
   last = now;
+  const t0 = performance.now();
   try {
     game.tick(dt);
   } catch (e) {
     if (errors++ < 5) console.error(e);
   }
-  gfx.frame(dt * 1000, game.playing && !game.paused);
-  if (++frames === 3) $('boot').classList.add('gone');
+  gfx.frame(dt * 1000, !settings.busy && (gfx.hyper || (game.playing && !game.paused)), performance.now() - t0);
+  if (++frames >= 3 && booted) $('boot').classList.add('gone');
 }
 requestAnimationFrame(loop);
 
@@ -133,6 +138,7 @@ app.setMoney = (m) => {
 };
 app.onEscape = () => {
   if (app.chatOpen) return;
+  if (settings.open) { settings.close(); return; }
   if (app.yn) { closeYachtNamer(false); return; }
   if (!$('admin').classList.contains('hidden')) { toggleAdmin(false); return; }
   if (app.screen === 'play') { if (app.pauseOpen) closePause(); else openPause(); }
@@ -391,23 +397,6 @@ for (const b of document.querySelectorAll('#menu-nav button')) {
 for (const b of document.querySelectorAll('[data-back]')) b.addEventListener('click', () => goMenu());
 $('btn-sound').addEventListener('click', () => { sound.init(); sound.setEnabled(!sound.enabled); renderMenu(); });
 
-const GFX_INFO = {
-  auto: 'Graphics: AUTO. Detailed boats and water. Adjusts the sharpness by itself to keep the game smooth.',
-  high: 'Graphics: HIGH. Detailed boats and water at full sharpness (needs a fast device).',
-  low: 'Graphics: LOW. Simpler boats and water, fewer pixels. Smoothest on slower devices.',
-};
-function renderGfx() {
-  $('btn-gfx').textContent = gfx.label();
-  $('pz-gfx').textContent = gfx.label();
-}
-for (const id of ['btn-gfx', 'pz-gfx']) {
-  $(id).addEventListener('click', () => {
-    toast(GFX_INFO[gfx.cycle()]);
-    renderGfx();
-    game.setQuality(gfx.hi);
-  });
-}
-renderGfx();
 $('btn-admin').addEventListener('click', () => toggleAdmin(true));
 
 /* full screen (phones and tablets that allow it; iPhones use "Add to Home Screen" instead) */
@@ -430,7 +419,7 @@ async function toggleFull() {
   }
   renderFull();
 }
-for (const id of ['btn-full', 'pz-full']) $(id).addEventListener('click', toggleFull);
+for (const id of ['btn-full', 'pz-full', 'set-full']) $(id).addEventListener('click', toggleFull);
 document.addEventListener('fullscreenchange', renderFull);
 document.addEventListener('webkitfullscreenchange', renderFull);
 renderFull();
@@ -1148,6 +1137,7 @@ function openPause() {
 }
 
 function closePause() {
+  settings.close();
   if (!app.pauseOpen) return;
   app.pauseOpen = false;
   game.setPaused(false);
@@ -1337,7 +1327,7 @@ async function loadAdminPlayers() {
 }
 
 // handy for testing on your own computer
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.SUNWAKE = { game, app, net };
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.SUNWAKE = { game, app, net, gfx, settings };
 
 /* ------------------------------------------------------------------ start */
 

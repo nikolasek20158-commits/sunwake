@@ -2,6 +2,7 @@
 // LOW graphics draw the hull, decks, superstructure, windows and the owner's name; AUTO and HIGH add
 // railings, furniture, the jacuzzi, anchors, portholes, radars, antennas, flags, lights and other fittings.
 import * as THREE from 'three';
+import { G } from './round.js';
 
 const DS = THREE.DoubleSide;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -274,7 +275,7 @@ export function buildYacht(def, m, fx, H, opts = {}) {
       if (acc < step && i !== base.length - 1) continue;
       acc = 0;
       const h = top[i][1] - base[i][1];
-      if (h > 0.05) d.add(part(new THREE.CylinderGeometry(r * 0.75, r * 0.9, h, 6), m.metal, base[i][0], base[i][1] + h / 2, base[i][2]));
+      if (h > 0.05) d.add(part(new G.CylinderGeometry(r * 0.75, r * 0.9, h, 6), m.metal, base[i][0], base[i][1] + h / 2, base[i][2]));
     }
   };
   // a deck house: white walls with a recessed band of dark glass all the way round
@@ -322,12 +323,14 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   // deck, bulwarks and the cap rail along the top of the hull
   const DZ = ZS.filter((z) => halfBeam(z) > 0.3);
   const insOf = (z) => Math.min(0.14, halfBeam(z) * 0.4);
+  // half width of the deck: the hull gets narrower further down, so near the bow the deck must stay inside it
+  const deckW = (z) => { const ins = insOf(z), w = halfBeam(z) - ins; return Math.max(w * 0.3, Math.min(w, hullX(z, deckY(z) + 0.05) - ins * 0.6)); };
   g.add(part(orient(gridGeo(DZ.map((z) => {
-    const hb = halfBeam(z), w = hb - insOf(z), y = deckY(z);
+    const hb = halfBeam(z), w = deckW(z), y = deckY(z);
     return Array.from({ length: 9 }, (_, j) => { const x = lerp(w, -w, j / 8); return [x, y + 0.05 * (1 - (x / hb) ** 2), z]; });
   }), (p) => [p[0] / 1.2, p[2] / 2.4]), 0, 1, 0), M.deck));
   for (const sd of [-1, 1]) {
-    g.add(part(orient(gridGeo(DZ.map((z) => { const x = sd * (halfBeam(z) - insOf(z)); return [[x, deckY(z), z], [x, sheerY(z), z]]; })), -sd, 0, 0), m.trim));
+    g.add(part(orient(gridGeo(DZ.map((z) => [[sd * deckW(z), deckY(z), z], [sd * (halfBeam(z) - insOf(z)), sheerY(z), z]])), -sd, 0, 0), m.trim));
     g.add(part(orient(gridGeo(DZ.map((z) => { const hb = halfBeam(z), y = sheerY(z); return [[sd * (hb - insOf(z)), y, z], [sd * hb, y, z]]; })), 0, 1, 0), m.trim));
     const hb = halfBeam(Z_T), ins = insOf(Z_T);
     g.add(part(orient(gridGeo([[[sd * (hb - ins), DECK, Z_T], [sd * hb, DECK, Z_T]], [[sd * (hb - ins), sheerY(Z_T), Z_T], [sd * hb, sheerY(Z_T), Z_T]]]), 0, 0, 1), m.main));
@@ -338,8 +341,8 @@ export function buildYacht(def, m, fx, H, opts = {}) {
     const loop = [[0, sheerY(Z_BOW), Z_BOW], ...tip.slice(1).map((z) => [halfBeam(z), sheerY(z), z]), ...tip.slice(1).reverse().map((z) => [-halfBeam(z), sheerY(z), z])];
     g.add(part(orient(fanGeo(loop, (p) => [p[0], p[2]]), 0, 1, 0), m.trim));
     // and the front end of the foredeck well behind it
-    const z0 = DZ[0], w = halfBeam(z0) - insOf(z0);
-    g.add(part(orient(gridGeo([[[-w, deckY(z0), z0], [w, deckY(z0), z0]], [[-w, sheerY(z0), z0], [w, sheerY(z0), z0]]]), 0, 0, 1), m.trim));
+    const z0 = DZ[0], w = halfBeam(z0) - insOf(z0), wd = deckW(z0);
+    g.add(part(orient(gridGeo([[[-wd, deckY(z0), z0], [wd, deckY(z0), z0]], [[-w, sheerY(z0), z0], [w, sheerY(z0), z0]]]), 0, 0, 1), m.trim));
   }
 
   /* ---------- stern: swim platform, the two outside staircases, beach club door and the name */
@@ -358,7 +361,7 @@ export function buildYacht(def, m, fx, H, opts = {}) {
     d.add(part(tubeGeo([[x, 1.55, 24.05], [x, 3.55, 21.75]], 0.026, 6, false, 1), m.metal));
     for (const t of [0.1, 0.5, 0.9]) {
       const zz = lerp(24.0, 21.8, t), yb = 0.56 + RISE * clamp(Math.ceil((24.0 - zz) / 0.3), 1, 8), yr = lerp(1.55, 3.55, (24.05 - zz) / 2.3);
-      d.add(part(new THREE.CylinderGeometry(0.02, 0.02, yr - yb, 6), m.metal, x, (yr + yb) / 2, zz));
+      d.add(part(new G.CylinderGeometry(0.02, 0.02, yr - yb, 6), m.metal, x, (yr + yb) / 2, zz));
     }
     d.add(part(tubeGeo([[sd * 4.33, 1.12, 24.1], [sd * 4.33, 3.0, 21.62]], 0.028, 6, false, 1), m.metal));
   }
@@ -403,16 +406,16 @@ export function buildYacht(def, m, fx, H, opts = {}) {
     const look = P.clone().add(V(sd * n[0], n[1], n[2]));
     const pocket = new THREE.Group(), fit = new THREE.Group();
     for (const o of [pocket, fit]) { o.position.copy(P); o.lookAt(look); }
-    const disc = part(new THREE.CircleGeometry(1, 28), M.groove);
+    const disc = part(new G.CircleGeometry(1, 28), M.groove);
     disc.scale.set(0.62, 0.46, 1);
     pocket.add(disc);
-    const rim = part(new THREE.TorusGeometry(1, 0.06, 6, 28), M.gold, 0, 0, 0.01);
+    const rim = part(new G.TorusGeometry(1, 0.06, 6, 28), M.gold, 0, 0, 0.01);
     rim.scale.set(0.62, 0.46, 0.5);
     fit.add(rim);
     fit.add(part(rbox(0.09, 0.62, 0.07, 0.025, 1), m.metal, 0, 0.02, 0.05));
     fit.add(part(rbox(0.52, 0.08, 0.08, 0.03, 1), m.metal, 0, -0.3, 0.05));
     for (const s of [-1, 1]) fit.add(part(rbox(0.1, 0.24, 0.07, 0.03, 1), m.metal, s * 0.25, -0.2, 0.05, 0, 0, s * 0.5));
-    fit.add(part(new THREE.TorusGeometry(0.06, 0.018, 6, 12), m.metal, 0, 0.36, 0.05));
+    fit.add(part(new G.TorusGeometry(0.06, 0.018, 6, 12), m.metal, 0, 0.36, 0.05));
     g.add(pocket);
     d.add(fit);
   }
@@ -465,25 +468,25 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   slab(-3.5, 7.5, 3.4, { nose: 3.2, p: 2.4, r: 1.0, n: 10, ns: 4 }, 11.0, 11.22, 0.12, m.trim);
   for (const sd of [-1, 1]) {
     g.add(part(finGeo([[3.5, 8.6], [7.0, 8.6], [6.3, 11.02], [4.3, 11.02]], 0.32), m.trim, sd * 3.0, 0, 0));
-    d.add(part(new THREE.CylinderGeometry(0.045, 0.05, 2.4, 8), m.metal, sd * 2.6, 9.81, -2.5));
+    d.add(part(new G.CylinderGeometry(0.045, 0.05, 2.4, 8), m.metal, sd * 2.6, 9.81, -2.5));
   }
   // mast with the two satellite domes, radars, whip antennas, lights and a flag
   g.add(part(finGeo([[1.6, 11.2], [6.2, 11.2], [5.4, 13.45], [2.9, 13.45]], 0.5), m.trim, 0, 0, 0));
   g.add(part(rbox(4.3, 0.16, 2.8, 0.06, 1), m.trim, 0, 13.5, 4.15));
   for (const sd of [-1, 1]) {
-    g.add(part(new THREE.CylinderGeometry(0.3, 0.38, 0.4, 16), m.trim, sd * 1.3, 13.78, 4.1));
-    g.add(part(new THREE.SphereGeometry(0.68, 24, 16), M.radome, sd * 1.3, 14.6, 4.1));
-    d.add(part(new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), m.trim, sd * 1.75, 13.58, 5.25));
+    g.add(part(new G.CylinderGeometry(0.3, 0.38, 0.4, 16), m.trim, sd * 1.3, 13.78, 4.1));
+    g.add(part(new G.SphereGeometry(0.68, 24, 16), M.radome, sd * 1.3, 14.6, 4.1));
+    d.add(part(new G.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), m.trim, sd * 1.75, 13.58, 5.25));
     whip(sd * 2.0, 13.58, 2.95, 2.3);
   }
   whip(0, 11.22, 0.8, 5.6); // tall whip on the hardtop, in front of the mast
-  d.add(part(new THREE.CylinderGeometry(0.06, 0.06, 0.62, 8), m.trim, 0, 13.89, 5.25));
+  d.add(part(new G.CylinderGeometry(0.06, 0.06, 0.62, 8), m.trim, 0, 13.89, 5.25));
   const radar = (y, z, len, rate) => {
     const r = new THREE.Group();
     r.position.set(0, y, z);
     r.userData.keep = true;
     r.userData.rate = rate;
-    r.add(part(new THREE.CylinderGeometry(0.11, 0.13, 0.2, 10), m.dark, 0, 0.1, 0));
+    r.add(part(new G.CylinderGeometry(0.11, 0.13, 0.2, 10), m.dark, 0, 0.1, 0));
     r.add(part(rbox(len, 0.17, 0.2, 0.06, 1), m.trim, 0, 0.29, 0));
     d.add(r);
     if (hi) fx.spin.push(r);
@@ -493,12 +496,12 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   d.add(part(tubeGeo([[-1.3, 13.1, 2.82], [1.3, 13.1, 2.82]], 0.025, 6, false, 1), m.metal));
   d.add(part(new THREE.PlaneGeometry(0.55, 0.36), M.blue, 1.05, 12.88, 2.84));
   lamp(d, '#ffffff', 0, 13.0, 2.55, 0.06, 0.55);
-  d.add(part(new THREE.CylinderGeometry(0.16, 0.14, 0.3, 14), m.dark, 0, 11.42, -2.7, Math.PI / 2));
-  d.add(part(new THREE.CircleGeometry(0.13, 14), lampDisc(), 0, 11.42, -2.86, 0, Math.PI, 0));
+  d.add(part(new G.CylinderGeometry(0.16, 0.14, 0.3, 14), m.dark, 0, 11.42, -2.7, Math.PI / 2));
+  d.add(part(new G.CircleGeometry(0.13, 14), lampDisc(), 0, 11.42, -2.86, 0, Math.PI, 0));
   // jacuzzi up front with sunpads either side
-  d.add(part(new THREE.CylinderGeometry(1.45, 1.5, 0.55, 32), m.trim, 0, 8.9, -5.2));
-  d.add(part(new THREE.CylinderGeometry(1.3, 1.3, 0.5, 32, 1, true), M.water, 0, 8.93, -5.2));
-  d.add(part(new THREE.CircleGeometry(1.3, 32), M.water, 0, 9.1, -5.2, -Math.PI / 2));
+  d.add(part(new G.CylinderGeometry(1.45, 1.5, 0.55, 32), m.trim, 0, 8.9, -5.2));
+  d.add(part(new G.CylinderGeometry(1.3, 1.3, 0.5, 32, 1, true), M.water, 0, 8.93, -5.2));
+  d.add(part(new G.CircleGeometry(1.3, 32), M.water, 0, 9.1, -5.2, -Math.PI / 2));
   for (const sd of [-1, 1]) {
     d.add(part(rbox(1.1, 0.3, 2.0, 0.06, 1), m.trim, sd * 2.2, 8.77, -5.2));
     d.add(part(rbox(1.05, 0.16, 1.95, 0.07, 1), M.cushion, sd * 2.2, 9.0, -5.2));
@@ -507,8 +510,8 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   d.add(part(rbox(3.2, 1.05, 0.65, 0.05, 1), m.trim, 0, 9.15, 0.9));
   d.add(part(rbox(3.4, 0.06, 0.85, 0.02, 1), M.wood, 0, 9.7, 0.85));
   for (const x of [-1.2, -0.4, 0.4, 1.2]) {
-    d.add(part(new THREE.CylinderGeometry(0.03, 0.12, 0.72, 8), m.metal, x, 8.98, 0.0));
-    d.add(part(new THREE.CylinderGeometry(0.2, 0.18, 0.08, 14), M.cushion, x, 9.37, 0.0));
+    d.add(part(new G.CylinderGeometry(0.03, 0.12, 0.72, 8), m.metal, x, 8.98, 0.0));
+    d.add(part(new G.CylinderGeometry(0.2, 0.18, 0.08, 14), M.cushion, x, 9.37, 0.0));
   }
   furniture.push([sofa(4.4), 0, 8.62, 5.9, 0]);
   furniture.push([table(1.8, 0.8, 0.38), 0, 8.62, 4.6, 0]);
@@ -521,8 +524,8 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   for (const sd of [-1, 1]) {
     const x = sd * 0.8, y = deckY(-20.8);
     d.add(part(rbox(0.62, 0.26, 0.75, 0.05, 1), m.dark, x, y + 0.13, -20.8));
-    d.add(part(new THREE.CylinderGeometry(0.22, 0.22, 0.34, 16), m.brushed, x, y + 0.42, -20.8, 0, 0, Math.PI / 2));
-    d.add(part(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 16), m.dark, x - sd * 0.22, y + 0.42, -20.8, 0, 0, Math.PI / 2));
+    d.add(part(new G.CylinderGeometry(0.22, 0.22, 0.34, 16), m.brushed, x, y + 0.42, -20.8, 0, 0, Math.PI / 2));
+    d.add(part(new G.CylinderGeometry(0.28, 0.28, 0.08, 16), m.dark, x - sd * 0.22, y + 0.42, -20.8, 0, 0, Math.PI / 2));
     d.add(part(tubeGeo([[x, y + 0.3, -21.15], [x * 0.7, y + 0.06, -22.0], [x * 0.5, y + 0.05, -22.6]], 0.05, 5, false, 3), m.dark));
     for (const z of [-17.5, -11.0, 15.5, 20.2]) H.cleat(d, m, sd * (halfBeam(z) - 0.45), deckY(z) + 0.02, z, Math.PI / 2, 2.6);
   }
@@ -567,8 +570,8 @@ export function buildYacht(def, m, fx, H, opts = {}) {
 
   // whip antenna: a slim white fibreglass rod on a chrome base, leaning back a little
   function whip(x, y, z, h) {
-    d.add(part(new THREE.CylinderGeometry(0.045, 0.06, 0.16, 10), m.metal, x, y + 0.08, z));
-    d.add(part(new THREE.CylinderGeometry(0.011, 0.03, h, 6), m.trim, x, y + 0.16 + h / 2, z + 0.03 * h, 0.06, 0, 0));
+    d.add(part(new G.CylinderGeometry(0.045, 0.06, 0.16, 10), m.metal, x, y + 0.08, z));
+    d.add(part(new G.CylinderGeometry(0.011, 0.03, h, 6), m.trim, x, y + 0.16 + h / 2, z + 0.03 * h, 0.06, 0, 0));
   }
 
   /* ---------- furniture (stands on y = 0, faces -Z) */
@@ -587,10 +590,10 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   function table(w, dep, h, round = false) {
     const t = new THREE.Group();
     if (round) {
-      const top = part(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 32), M.wood, 0, h, 0);
+      const top = part(new G.CylinderGeometry(0.5, 0.5, 0.05, 32), M.wood, 0, h, 0);
       top.scale.set(w, 1, dep);
       t.add(top);
-      for (const z of [-dep * 0.25, dep * 0.25]) t.add(part(new THREE.CylinderGeometry(0.07, 0.16, h, 10), m.brushed, 0, h / 2, z));
+      for (const z of [-dep * 0.25, dep * 0.25]) t.add(part(new G.CylinderGeometry(0.07, 0.16, h, 10), m.brushed, 0, h / 2, z));
     } else {
       t.add(part(rbox(w, h, dep, 0.05, 1), m.trim, 0, h / 2, 0));
       t.add(part(rbox(w + 0.04, 0.04, dep + 0.04, 0.015, 1), M.wood, 0, h + 0.01, 0));
@@ -599,7 +602,7 @@ export function buildYacht(def, m, fx, H, opts = {}) {
   }
   function chair() {
     const c = new THREE.Group();
-    c.add(part(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 6), m.brushed, 0, 0.21, 0));
+    c.add(part(new G.CylinderGeometry(0.04, 0.04, 0.42, 6), m.brushed, 0, 0.21, 0));
     c.add(part(rbox(0.5, 0.1, 0.5, 0.04, 1), M.cushion, 0, 0.47, 0));
     c.add(part(rbox(0.48, 0.5, 0.08, 0.04, 1), M.cushion, 0, 0.75, 0.22, 0.1));
     return c;

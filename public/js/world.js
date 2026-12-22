@@ -5,6 +5,7 @@ import { SKY_PRESETS, makeSkyUniforms, createSky, createLights, createEnvironmen
 import * as M from './models.js';
 import { Track } from './race.js';
 import { mulberry32, smoothstep, clamp } from './util.js';
+import { look } from './look.js';
 
 const _ws = {};
 const _m4 = new THREE.Matrix4();
@@ -23,10 +24,12 @@ export class World {
     scene.add(this.sky);
     const [hemi, sun] = createLights(p);
     scene.add(hemi, sun);
+    this.lights = [hemi, sun];
     scene.fog = new THREE.Fog(p.fog, p.fogNear, p.fogFar);
     scene.background = new THREE.Color(p.horizon);
     scene.environment = createEnvironment(renderer, this.skyUniforms);
-    M.setBoatEnvironment(createBoatEnvironment(renderer, this.skyUniforms));
+    this.boatEnv = createBoatEnvironment(renderer, this.skyUniforms);
+    M.setBoatEnvironment(this.boatEnv);
     this.water = new Water(this.skyUniforms, p);
     scene.add(this.water.mesh);
     this.sunDir = this.skyUniforms.uSunDir.value;
@@ -57,8 +60,8 @@ export class World {
       const keep = [this.islandMat, this.propMat, this.leafMat];
       this.root.traverse((o) => {
         if (o.isInstancedMesh) o.dispose();
-        if (o.geometry && !this.isShared(o.geometry)) o.geometry.dispose();
-        if (o.material) for (const m of [].concat(o.material)) if (!keep.includes(m)) m.dispose();
+        if (o.geometry && !this.isShared(o.geometry) && !o.geometry.userData.keep) o.geometry.dispose();
+        if (o.material) for (const m of [].concat(o.material)) if (!keep.includes(m) && !m.userData.keep) m.dispose();
       });
     }
     this.root = null;
@@ -74,6 +77,23 @@ export class World {
 
   isShared(g) {
     return g === this.buoyGeo || g === this.coinGeo || this.rockGeos.includes(g) || this.palmGeos.some((p) => p.trunk === g || p.leaves === g);
+  }
+
+  /** Show or hide the normal sky, sea and lights (the HYPER REALISTIC graphics bring their own). */
+  classicParts(on) {
+    this.sky.visible = this.water.mesh.visible = on;
+    for (const l of this.lights) l.visible = on;
+    if (on) M.setBoatEnvironment(this.boatEnv);
+  }
+
+  /** Build the same map again after the look changed. Collected coins and pushed buoys stay as they are. */
+  rebuild() {
+    const map = this.map, coins = this.coins && this.coins.list, b = this.buoys;
+    if (!map) return;
+    this.map = null;
+    this.load(map);
+    if (coins && this.coins) this.coins.list.forEach((c, i) => { c.taken = coins[i].taken; });
+    if (b && this.buoys) for (const k of ['ox', 'oz', 'vx', 'vz']) this.buoys[k].set(b[k]);
   }
 
   load(map) {
@@ -96,10 +116,10 @@ export class World {
       return isl;
     });
     this.water.setIslands(this.islands.map((i) => ({ x: i.x, z: i.z, r: i.r })));
-    for (const isl of this.islands) this.root.add(this.islandMesh(isl));
-    this.decorate();
+    if (!look.hyper) for (const isl of this.islands) this.root.add(this.islandMesh(isl));
+    const spots = this.decorate();
 
-    for (const m of map.mountains || []) {
+    if (!look.hyper) for (const m of map.mountains || []) {
       const mesh = new THREE.Mesh(M.mountainGeometry(Math.round(m.x * 3 + m.z), m.r, m.h), this.propMat);
       mesh.position.set(m.x, 0, m.z);
       this.root.add(mesh);
@@ -108,6 +128,7 @@ export class World {
     if (map.track) this.buildRaceCourse(map);
     for (const r of map.ramps || []) this.addRamp(r);
     if (map.coins) this.buildCoins(map.coins);
+    if (look.hyper) look.hyper.worldLoaded(this.root, this, spots);
   }
 
   /* ---------------------------------------------------------- islands */
@@ -186,6 +207,9 @@ export class World {
     return new THREE.Mesh(geo, this.islandMat);
   }
 
+  /** Where props come from: the normal models, or the realistic ones. */
+  get kit() { return look.hyper ? look.hyper.props : M; }
+
   decorate() {
     const palms = [[], [], []];
     const rocks = [[], [], []];
@@ -215,20 +239,20 @@ export class World {
       }
       for (let i = 0; i < (isl.huts || 0); i++) {
         const p = placeOn(isl, rnd, 0.55, 0.7);
-        const hut = M.createHut(isl.seed + i);
+        const hut = this.kit.createHut(isl.seed + i);
         hut.position.set(p.x, p.y - 0.2, p.z);
         hut.rotation.y = -p.a + Math.PI / 2;
         this.root.add(hut);
       }
       if (isl.lighthouse) {
-        const lh = M.createLighthouse();
+        const lh = this.kit.createLighthouse();
         lh.position.set(isl.x, this.islandHeight(isl, isl.x, isl.z) - 0.3, isl.z);
         lh.rotation.y = 2.4;
         this.root.add(lh);
         this.lighthouses.push(lh);
       }
       if (isl.dock) {
-        const dock = M.createDock(30);
+        const dock = this.kit.createDock(30);
         const a = 0.15;
         const d = this.radiusAt(isl, a) * 0.92;
         dock.position.set(isl.x + Math.cos(a) * d, 0, isl.z + Math.sin(a) * d);
@@ -236,6 +260,7 @@ export class World {
         this.root.add(dock);
       }
     }
+    if (look.hyper) return { palms, rocks }; // it brings its own palms and boulders to the same places
     for (let v = 0; v < 3; v++) {
       if (palms[v].length) {
         const tm = new THREE.InstancedMesh(this.palmGeos[v].trunk, this.propMat, palms[v].length);
@@ -271,7 +296,7 @@ export class World {
       const p = T.sample(T.startS + i * gap, {});
       const rotY = Math.atan2(-p.rz, p.rx);
       if (i === 0) {
-        const arch = M.createStartArch(T.width + 2);
+        const arch = this.kit.createStartArch(T.width + 2);
         arch.position.set(p.x, 0, p.z);
         arch.rotation.y = rotY;
         this.root.add(arch);
@@ -279,7 +304,7 @@ export class World {
         this.gateObjs.push(null);
         continue;
       }
-      const gate = M.createGate(T.width + 2);
+      const gate = this.kit.createGate(T.width + 2);
       gate.position.set(p.x, 0, p.z);
       gate.rotation.y = rotY;
       this.root.add(gate);
@@ -312,7 +337,7 @@ export class World {
       last = s;
       const p = T.sample(s, {});
       const outside = k < 0 ? -1 : 1; // right turn -> sign on the left (outside)
-      const sign = M.createChevronSign(k > 0);
+      const sign = this.kit.createChevronSign(k > 0);
       const x = p.x + p.rx * outside * (half + 7), z = p.z + p.rz * outside * (half + 7);
       sign.position.set(x, 0, z);
       sign.rotation.y = Math.atan2(-p.tx, -p.tz);
@@ -335,8 +360,7 @@ export class World {
 
   buildBuoys(list) {
     const N = list.length;
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, flatShading: true });
-    const mesh = new THREE.InstancedMesh(this.buoyGeo, mat, N);
+    const mesh = look.hyper ? look.hyper.props.buoys(N) : new THREE.InstancedMesh(this.buoyGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, flatShading: true }), N);
     const red = new THREE.Color('#e8322d'), white = new THREE.Color('#f6f4ef');
     const b = {
       mesh, n: N, ax: new Float32Array(N), az: new Float32Array(N), ox: new Float32Array(N), oz: new Float32Array(N),
@@ -394,7 +418,7 @@ export class World {
       z = p.z + p.rz * def.lat;
       yaw = Math.atan2(p.tx, p.tz);
     }
-    const mesh = M.createRamp(def.w, def.len, def.h);
+    const mesh = this.kit.createRamp(def.w, def.len, def.h);
     mesh.position.set(x, 0, z);
     mesh.rotation.y = yaw;
     this.root.add(mesh);
@@ -410,8 +434,8 @@ export class World {
   /* ---------------------------------------------------------- coins */
 
   buildCoins(list) {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.25, emissive: '#7a5200', emissiveIntensity: 0.55, flatShading: true });
-    const mesh = new THREE.InstancedMesh(this.coinGeo, mat, list.length);
+    const mesh = look.hyper ? look.hyper.props.coins(list.length)
+      : new THREE.InstancedMesh(this.coinGeo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.25, emissive: '#7a5200', emissiveIntensity: 0.55, flatShading: true }), list.length);
     mesh.frustumCulled = false;
     this.root.add(mesh);
     this.coins = { mesh, list: list.map((c) => ({ ...c, taken: 0 })) };

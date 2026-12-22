@@ -12,6 +12,7 @@ import { input, pollInput, consume, clearPressed, touchFeedback } from './input.
 import { waterHeight, WAVE_PERIOD } from './water.js';
 import { BOATS, BOAT_BY_ID, PAINTS, DIFFICULTIES, BOT_NAMES, stuntCash, raceBoatOf, nitroLevels, nitroStats } from './catalog.js';
 import { clamp, lerp, fmtTime, fmtMoney, ordinal, mulberry32, el } from './util.js';
+import { look } from './look.js';
 
 const H = 1 / 120;              // physics step (s)
 const INTERP_DELAY = 140;       // ms: remote boats are shown slightly in the past so they move smoothly
@@ -161,6 +162,15 @@ export class Game {
     if (this.show) this.show.rebuild();
     if (!hi) this.world.water.setHulls(null, 0);
     this.warmUp();
+  }
+
+  /** The whole look changed (HYPER REALISTIC on or off): rebuild the boats and everything that shows on the map. */
+  relook() {
+    for (const b of this.boats) b.rebuild();
+    for (const r of this.remotes.values()) r.rebuild();
+    if (this.show) this.show.rebuild();
+    this.updateGateStates();
+    if (this.world.map) this.minimap.setWorld(this.world);
   }
 
   /** Boats whose hulls make foam in the water: all of them, nearest first when there are many. */
@@ -679,7 +689,8 @@ export class Game {
     this.updateLabels();
     this.updateSound();
     this.updateHorns();
-    this.renderer.render(this.scene, this.camera);
+    if (look.hyper) look.hyper.render(dt, tw, freeze);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** Yacht horns: ours while H is held, and other players' (quieter the farther away they are). */
@@ -1064,6 +1075,7 @@ export class Game {
   /* ================================================================ effects */
 
   emitSpray(b, dt, tw) {
+    if (look.hyper) { if (!(this.paused && this.soloSim())) look.hyper.fx.boat(b, dt, tw); return; }
     const B = b.body, M = b.model;
     if (!M.visible) return;
     const sp = Math.hypot(B.vel.x, B.vel.z);
@@ -1138,6 +1150,7 @@ export class Game {
   }
 
   splash(b, k) {
+    if (look.hyper) { look.hyper.fx.splash(b, k); return; }
     const P = b.model.position;
     const n = Math.round(30 + k * 60);
     for (let i = 0; i < n; i++) {
@@ -1149,6 +1162,8 @@ export class Game {
 
   trackWake(b, tw) {
     if (!b.wake) return;
+    b.wake.mesh.visible = !look.hyper; // HYPER REALISTIC makes its own waves and foam
+    if (look.hyper) return;
     const B = b.body, M = b.model;
     if (M.visible) {
       const sp = Math.hypot(B.vel.x, B.vel.z);

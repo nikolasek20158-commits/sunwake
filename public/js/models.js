@@ -4,6 +4,8 @@ import { mulberry32, lerp, smoothstep } from './util.js';
 import { buildYacht } from './yacht.js';
 import { FLEET, FLEET_FOOTPRINT, FLEET_FINISH } from './fleet.js';
 export { renameYacht } from './yacht.js';
+import { look } from './look.js';
+import { G } from './round.js';
 
 /* ------------------------------------------------------------ geometry helpers */
 
@@ -52,24 +54,33 @@ const texCache = new Map();
 const fontTextures = [];
 // opts: linear (data like bump maps, not colour), repeat (tiles), font (redraw once web fonts have loaded)
 function canvasTex(key, w, h, draw, opts = {}) {
+  // HYPER REALISTIC draws the same pictures with 2 to 4 times as many pixels each way
+  const k = look.hyper ? (opts.repeat ? 2 : Math.min(4, Math.max(1, Math.floor(2048 / Math.max(w, h))))) : 1;
+  if (look.hyper) key += '@hyper';
   if (texCache.has(key)) return texCache.get(key);
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
+  c.width = w * k; c.height = h * k;
+  const paint = () => {
+    const ctx = c.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.scale(k, k);
+    draw(ctx, w, h);
+  };
+  paint();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = opts.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = look.hyper ? 12 : 4;
   if (opts.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  if (opts.font) fontTextures.push({ t, c, draw });
+  if (opts.font) fontTextures.push({ t, paint });
+  t.userData.repaint = paint;
   texCache.set(key, t);
   return t;
 }
 if (typeof document !== 'undefined' && document.fonts) {
   document.fonts.load('400 64px Anton').then(() => {
     for (const f of fontTextures) {
-      const ctx = f.c.getContext('2d');
-      ctx.clearRect(0, 0, f.c.width, f.c.height);
-      f.draw(ctx, f.c.width, f.c.height);
+      f.paint();
       f.t.needsUpdate = true;
     }
   }).catch(() => {});
@@ -154,6 +165,7 @@ const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 /* ---------- shared textures (drawn once, used by every boat) */
 
 function speckle(ctx, w, h, amp, seed) {
+  w = ctx.canvas.width; h = ctx.canvas.height;
   const rnd = mulberry32(seed);
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
@@ -304,6 +316,7 @@ function gaugeTex() {
 // metallic flakes under the clear coat (a normal map of tiny tilted flakes)
 function flakeTex() {
   const t = canvasTex('flake', 256, 256, (ctx, w, h) => {
+    w = ctx.canvas.width; h = ctx.canvas.height;
     const img = ctx.createImageData(w, h);
     const rnd = mulberry32(21);
     for (let y = 0; y < h; y += 2) {
@@ -414,6 +427,7 @@ const jetTex = () => radialTex('jetglow', [[0, 'rgba(255,255,255,1)'], [0.3, 'rg
 // light materials shared by all boats (never disposed with a boat)
 const sharedMats = new Map();
 function shared(key, make) {
+  if (look.hyper) key += '@hyper'; // HYPER REALISTIC changes its materials, so it gets its own
   if (!sharedMats.has(key)) {
     const m = make();
     m.userData.shared = true;
@@ -426,7 +440,11 @@ const aoMat = () => shared('ao', () => new THREE.MeshBasicMaterial({
   map: aoTex(), color: '#000000', transparent: true, opacity: 0.5, depthWrite: false,
   polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -3,
 }));
-const lampMat = (color) => shared('lamp' + color, () => new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+const lampMat = (color) => shared('lamp' + color, () => (look.hyper
+  // a small coloured glass lens with a weak lamp in it (it is not dark yet)
+  ? new THREE.MeshPhysicalMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.03, envMap: boatEnv })
+  : new THREE.MeshBasicMaterial({ color, toneMapped: false })));
+const steelMat = () => shared('steel', () => new THREE.MeshStandardMaterial({ color: '#d5d9de', roughness: 0.2, metalness: 1, envMap: boatEnv }));
 const knobMat = () => shared('knob', () => new THREE.MeshStandardMaterial({ color: '#d8261c', roughness: 0.3 }));
 const haloMat = (color) => shared('halo' + color, () => new THREE.SpriteMaterial({
   map: haloTex(), color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
@@ -558,6 +576,7 @@ function fanGeo(loop, uvFn) {
 
 // rounded box: flat faces with smoothly rounded edges and corners
 function rbox(w, h, d, r = 0.05, s = 2) {
+  if (look.hyper) s += r > 0.03 ? 2 : r > 0.012 ? 1 : 0;
   r = Math.max(0.002, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001));
   const N = 2 * s + 1;
   const g = new THREE.BoxGeometry(1, 1, 1, N, N, N);
@@ -583,16 +602,20 @@ function rbox(w, h, d, r = 0.05, s = 2) {
 
 function tubeGeo(points, r, radial = 8, closed = false, perPoint = 6) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])), closed, 'centripetal');
-  return new THREE.TubeGeometry(curve, Math.max(8, points.length * perPoint), r, radial, closed);
+  return new G.TubeGeometry(curve, Math.max(8, points.length * perPoint), r, radial, closed);
 }
 
 // symmetric aerofoil wing: span along X, chord along Z (leading edge forward, -Z)
 function wingGeo(span, chord, thick) {
   const t = thick / chord;
   const yt = (x) => 5 * t * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4);
-  const N = 16, pts = [];
+  const N = look.hyper ? 44 : 16, pts = [];
   for (let i = N; i >= 0; i--) { const x = (1 - Math.cos((i / N) * Math.PI)) / 2; pts.push(new THREE.Vector2(chord / 2 - x * chord, yt(x) * chord)); }
   for (let i = 1; i < N; i++) { const x = (1 - Math.cos((i / N) * Math.PI)) / 2; pts.push(new THREE.Vector2(chord / 2 - x * chord, -0.6 * yt(x) * chord)); }
+  if (look.hyper) { // smooth all the way round, with flat ends
+    const at = (x) => pts.map((p) => [x, p.y, -p.x]), loop = at(-span / 2).reverse();
+    return joinParts([[gridGeo([at(-span / 2), at(0), at(span / 2)], (p) => [p[0] * 0.5, p[2] * 0.5]), fanGeo(loop, (p) => [p[2], p[1]]), fanGeo(at(span / 2), (p) => [p[2], p[1]])]]);
+  }
   const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: span, bevelEnabled: false, curveSegments: 4 });
   g.rotateY(Math.PI / 2);
   g.translate(-span / 2, 0, 0);
@@ -602,7 +625,7 @@ function wingGeo(span, chord, thick) {
 // a fin / post from a side outline [[z, y], ...], extruded sideways (thickness along X)
 function finGeo(outline, thick) {
   const sh = new THREE.Shape(outline.map(([z, y]) => new THREE.Vector2(-z, y)));
-  const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.3, bevelSize: thick * 0.3, bevelSegments: 2 });
+  const g = new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.3, bevelSize: thick * 0.3, bevelSegments: look.hyper ? 5 : 2 });
   g.rotateY(Math.PI / 2);
   g.translate(-thick / 2, 0, 0);
   return g;
@@ -613,11 +636,13 @@ function finGeo(outline, thick) {
 // Lofted hull. Forward is -Z. Groups: 0 bottom, 1 lower band, 2 upper side, 3 deck, 4 transom.
 // Each band is shaded smoothly along the boat, with crisp creases at the keel, chine and gunwale.
 function hullGeo(o) {
-  const { L, W, H, n = 32, keel = 0.3, bowRise = 0.5, sternBeam = 0.9, nose = 1.0, deck = 0.34, sheer = 0.2, chine = -0.16, beamPos = 0.38, band = 0.45 } = o;
+  const smooth = !!look.hyper; // HYPER REALISTIC: three times as many sections, and sides that curve and flare out towards the bow
+  const { L, W, H, n = smooth ? 96 : 32, keel = 0.3, bowRise = 0.5, sternBeam = 0.9, nose = 1.0, deck = 0.34, sheer = 0.2, chine = -0.16, beamPos = 0.38, band = 0.45 } = o;
   const crown = 0.012 * W;
   const secs = [];
   for (let i = 0; i <= n; i++) {
-    const u = i / n; // 0 = stern, 1 = bow
+    let u = i / n; // 0 = stern, 1 = bow
+    if (smooth) u += 0.5 * u * (1 - u);
     const z = L / 2 - u * L;
     let hb;
     if (u < beamPos) hb = lerp(sternBeam, 1, Math.sin(((u / beamPos) * Math.PI) / 2));
@@ -630,7 +655,9 @@ function hullGeo(o) {
     const yc = chine * H + rise * 0.85;
     const yk = yc - keel * H * (1 - 0.7 * smoothstep(0.45, 1.0, u));
     const yd = deck * H + sheer * H * smoothstep(0.35, 1.0, u);
-    secs.push({ z, u, hb, yc, yk, yd, ym: lerp(yc, yd, band), cr: crown });
+    const s = { z, u, hb, yc, yk, yd, ym: lerp(yc, yd, band), cr: crown };
+    if (smooth) { s.fl = lerp(0.945, 0.46, smoothstep(0.42, 0.98, u)); s.cv = smoothstep(0.4, 0.85, u); }
+    secs.push(s);
   }
   const V = (s, sd, w) => {
     if (w === 'd') return [sd * s.hb, s.yd, s.z];
@@ -641,16 +668,22 @@ function hullGeo(o) {
   const parts = [[], [], [], [], []];
   const sideUV = (p) => [p[2] * 0.5, p[1] * 0.5];
   for (const sd of [-1, 1]) {
-    const strip = (a, b, grp, uvf) => parts[grp].push(gridGeo([secs.map((s) => V(s, sd, a)), secs.map((s) => V(s, sd, b))], uvf));
+    const strip = (a, b, grp, uvf) => {
+      if (!smooth) { parts[grp].push(gridGeo([secs.map((s) => V(s, sd, a)), secs.map((s) => V(s, sd, b))], uvf)); return; }
+      const Y = { k: 'yk', c: 'yc', m: 'ym', d: 'yd' }, R = grp ? 7 : 4, rows = [];
+      for (let i = 0; i <= R; i++) rows.push(secs.map((s) => { const y = lerp(s[Y[a]], s[Y[b]], i / R); return [sd * surfX(s, y), y, s.z]; }));
+      parts[grp].push(gridGeo(rows, uvf));
+    };
     strip('k', 'c', 0, (p) => [p[2] * 0.5, p[0] * 0.5]);
     strip('c', 'm', 1, sideUV);
     strip('m', 'd', 2, sideUV);
   }
-  const across = [-1, -0.5, 0, 0.5, 1];
+  const across = smooth ? Array.from({ length: 13 }, (_, i) => i / 6 - 1) : [-1, -0.5, 0, 0.5, 1];
   parts[3].push(gridGeo(across.map((t) => secs.map((s) => [t * s.hb, s.yd + crown * (1 - t * t), s.z])), (p) => [p[0] * 1.6, p[2] * 1.6]));
   const s0 = secs[0];
-  const loop = [V(s0, 1, 'd'), V(s0, 1, 'm'), V(s0, 1, 'c'), V(s0, 0, 'k'), V(s0, -1, 'c'), V(s0, -1, 'm'), V(s0, -1, 'd'),
-    ...[-0.5, 0, 0.5].map((t) => [t * s0.hb, s0.yd + crown * (1 - t * t), s0.z])];
+  const edge = (sd) => Array.from({ length: 13 }, (_, i) => { const y = lerp(s0.yd, s0.yc, i / 12); return [sd * surfX(s0, y), y, s0.z]; });
+  const loop = [...(smooth ? edge(1) : [V(s0, 1, 'd'), V(s0, 1, 'm'), V(s0, 1, 'c')]), V(s0, 0, 'k'), ...(smooth ? edge(-1).reverse() : [V(s0, -1, 'c'), V(s0, -1, 'm'), V(s0, -1, 'd')]),
+    ...(smooth ? across.slice(1, -1) : [-0.5, 0, 0.5]).map((t) => [t * s0.hb, s0.yd + crown * (1 - t * t), s0.z])];
   parts[4].push(fanGeo(loop, (p) => [p[0] * 0.5, p[1] * 0.5]));
   return { geo: joinParts(parts), secs };
 }
@@ -686,7 +719,9 @@ function secAt(secs, z) {
     const a = secs[i], b = secs[i + 1];
     if (z <= a.z && z >= b.z) {
       const t = (z - a.z) / (b.z - a.z || 1);
-      return { z, u: lerp(a.u, b.u, t), hb: lerp(a.hb, b.hb, t), yc: lerp(a.yc, b.yc, t), yk: lerp(a.yk, b.yk, t), yd: lerp(a.yd, b.yd, t), ym: lerp(a.ym, b.ym, t), cr: a.cr };
+      const s = { z, u: lerp(a.u, b.u, t), hb: lerp(a.hb, b.hb, t), yc: lerp(a.yc, b.yc, t), yk: lerp(a.yk, b.yk, t), yd: lerp(a.yd, b.yd, t), ym: lerp(a.ym, b.ym, t), cr: a.cr };
+      if (a.fl !== undefined) { s.fl = lerp(a.fl, b.fl, t); s.cv = lerp(a.cv, b.cv, t); }
+      return s;
     }
   }
   return first;
@@ -694,6 +729,11 @@ function secAt(secs, z) {
 
 // half-width of the hull surface at height y
 function surfX(s, y) {
+  if (s.fl !== undefined) { // HYPER REALISTIC: rounded amidships, flared (hollow) at the bow
+    if (y < s.yc) return s.hb * s.fl * clamp01((y - s.yk) / Math.max(1e-4, s.yc - s.yk));
+    const t = clamp01((y - s.yc) / Math.max(1e-4, s.yd - s.yc));
+    return s.hb * lerp(s.fl, 1, lerp(1 - Math.pow(1 - t, 1.9), Math.pow(t, 1.25), s.cv));
+  }
   if (y >= s.ym) return s.hb * lerp(0.99, 1, clamp01((y - s.ym) / Math.max(1e-4, s.yd - s.ym)));
   if (y >= s.yc) return s.hb * lerp(0.97, 0.99, clamp01((y - s.yc) / Math.max(1e-4, s.ym - s.yc)));
   return s.hb * 0.97 * clamp01((y - s.yk) / Math.max(1e-4, s.yc - s.yk));
@@ -711,6 +751,7 @@ const deckY = (s, x) => s.yd + s.cr * (1 - Math.min(1, (x / s.hb) ** 2));
 
 // a strip that hugs the hull side (stripes, decals). u runs from zA to zB, v from yLo to yHi.
 function sidePatch(secs, sd, zA, zB, yLo, yHi, { off = 0.008, nu = 18, nv = 2, shear = 0 } = {}) {
+  if (look.hyper) { nu *= 4; nv = Math.max(6, nv * 2); off *= 0.55; } // follows the rounder hull closely
   const zMin = secs[secs.length - 1].z + 0.05, zMax = secs[0].z - 0.002;
   const rows = [];
   for (let i = 0; i <= nv; i++) {
@@ -734,8 +775,9 @@ const bandStripe = (secs, sd, zA, zB, t0, t1, o) =>
 
 // a stripe painted on the deck, narrowing with the bow
 function deckStripe(secs, xc, w, z0, z1, { off = 0.006, nu = 28, inset = 0.93 } = {}) {
+  if (look.hyper) nu *= 3;
   const rows = [];
-  for (const t of [-0.5, 0, 0.5]) {
+  for (const t of look.hyper ? [-0.5, -0.375, -0.25, -0.125, 0, 0.125, 0.25, 0.375, 0.5] : [-0.5, 0, 0.5]) {
     const row = [];
     for (let j = 0; j <= nu; j++) {
       const z = lerp(z0, z1, j / nu);
@@ -746,11 +788,12 @@ function deckStripe(secs, xc, w, z0, z1, { off = 0.006, nu = 28, inset = 0.93 } 
     }
     rows.push(row);
   }
-  return gridGeo(rows, (p, i, j) => [j / nu, i / 2]);
+  return gridGeo(rows, (p, i, j) => [j / nu, i / (rows.length - 1)]);
 }
 
 // soft dark patch on the deck under a fitting, so it sits on the boat instead of floating
 function contactShadow(g, secs, xc, zc, w, d) {
+  if (look.hyper) return; // it works out the real soft shadows
   g.add(part(deckStripe(secs, xc, w, zc - d / 2, zc + d / 2, { off: 0.004, nu: 8, inset: 1 }), aoMat()));
 }
 
@@ -764,6 +807,7 @@ function sideDecal(g, secs, mat, sd, zc, w, h, tc = 0.5, off = 0.012) {
 }
 
 function halo(color, size, x, y, z) {
+  if (look.hyper) return new THREE.Group(); // the camera makes real glows
   const s = new THREE.Sprite(haloMat(color));
   s.scale.setScalar(size);
   s.position.set(x, y, z);
@@ -771,7 +815,12 @@ function halo(color, size, x, y, z) {
 }
 
 function lamp(g, color, x, y, z, r = 0.035, size = 0.24) {
-  g.add(part(new THREE.SphereGeometry(r, 12, 8), lampMat(color), x, y, z));
+  if (look.hyper) { // a lens in a thin steel ring
+    g.add(part(new G.SphereGeometry(r * 0.92, 16, 12), lampMat(color), x, y, z));
+    g.add(part(new G.TorusGeometry(r * 0.93, r * 0.16, 8, 20), steelMat(), x, y - r * 0.35, z, Math.PI / 2));
+    return;
+  }
+  g.add(part(new G.SphereGeometry(r, 12, 8), lampMat(color), x, y, z));
   g.add(halo(color, size, x, y, z));
 }
 
@@ -786,7 +835,7 @@ function hullDressing(g, secs, m, { rail = m.metal, railR = 0.03, strakes = [0.4
       g.add(part(tubeGeo(pts, railR, 6, false, 3), rail));
     }
     for (const f of strakes) {
-      const pts = secs.filter((s) => s.u < 0.72).map((s) => [sd * s.hb * 0.97 * f, lerp(s.yk, s.yc, f) - 0.012, s.z]);
+      const pts = secs.filter((s) => s.u < 0.72).map((s) => [sd * s.hb * (s.fl ?? 0.97) * f, lerp(s.yk, s.yc, f) - 0.012, s.z]);
       if (pts.length > 2) g.add(part(tubeGeo(pts, 0.022, 4, false, 2), m.bottom));
     }
   }
@@ -804,7 +853,7 @@ function hullDressing(g, secs, m, { rail = m.metal, railR = 0.03, strakes = [0.4
 // wrap-around windscreen with a chrome top rail and posts (y up from its base, sides sweep back)
 function windshield(w, h, sweep, glass, frame) {
   const g = new THREE.Group();
-  const C = 18, R = 3;
+  const C = look.hyper ? 54 : 18, R = look.hyper ? 9 : 3;
   const zAt = (x) => sweep * Math.pow(Math.abs((2 * x) / w), 2.2);
   const rows = [];
   for (let i = 0; i <= R; i++) {
@@ -821,7 +870,7 @@ function windshield(w, h, sweep, glass, frame) {
 // bubble canopy with a frame ring and centre spine
 function canopy(m, r, sx, sy, sz, frame) {
   const g = new THREE.Group();
-  const dome = part(new THREE.SphereGeometry(r, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), m.glass);
+  const dome = part(new G.SphereGeometry(r, 32, 14, 0, Math.PI * 2, 0, Math.PI / 2), m.glass);
   dome.scale.set(sx, sy, sz);
   g.add(dome);
   const ring = [], spine = [];
@@ -834,13 +883,13 @@ function canopy(m, r, sx, sy, sz, frame) {
 
 function steeringWheel(m, r = 0.16) {
   const w = new THREE.Group();
-  w.add(part(new THREE.TorusGeometry(r, 0.022, 8, 28), m.rubber));
-  w.add(part(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 12), m.brushed, 0, 0, 0, Math.PI / 2));
+  w.add(part(new G.TorusGeometry(r, 0.022, 8, 28), m.rubber));
+  w.add(part(new G.CylinderGeometry(0.035, 0.035, 0.05, 12), m.brushed, 0, 0, 0, Math.PI / 2));
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + Math.PI / 2;
     w.add(part(new THREE.BoxGeometry(0.02, r, 0.012), m.brushed, (Math.cos(a) * r) / 2, (Math.sin(a) * r) / 2, 0, 0, 0, a - Math.PI / 2));
   }
-  w.add(part(new THREE.CylinderGeometry(0.025, 0.025, 0.24, 8), m.dark, 0, 0, -0.12, Math.PI / 2));
+  w.add(part(new G.CylinderGeometry(0.025, 0.025, 0.24, 8), m.dark, 0, 0, -0.12, Math.PI / 2));
   return w;
 }
 
@@ -852,12 +901,12 @@ function outboard(m, fx) {
   g.add(part(rbox(0.42, 0.2, 0.5, 0.07), m.dark, 0, 0.27, 0.07));
   g.add(part(rbox(0.17, 0.62, 0.25, 0.06), m.dark, 0, -0.1, 0.1));
   g.add(part(rbox(0.36, 0.025, 0.44, 0.012), m.brushed, 0, -0.33, 0.12));
-  g.add(part(new THREE.CapsuleGeometry(0.07, 0.24, 4, 12), m.dark, 0, -0.45, 0.12, Math.PI / 2));
+  g.add(part(new G.CapsuleGeometry(0.07, 0.24, 4, 12), m.dark, 0, -0.45, 0.12, Math.PI / 2));
   g.add(part(rbox(0.03, 0.18, 0.12, 0.012), m.dark, 0, -0.57, 0.16));
   g.add(part(rbox(0.2, 0.2, 0.16, 0.04), m.dark, 0, 0.3, -0.2));
   const prop = new THREE.Group();
   prop.userData.keep = true;
-  prop.add(part(new THREE.CylinderGeometry(0.04, 0.05, 0.1, 10), m.brushed, 0, 0, 0, Math.PI / 2));
+  prop.add(part(new G.CylinderGeometry(0.04, 0.05, 0.1, 10), m.brushed, 0, 0, 0, Math.PI / 2));
   for (let i = 0; i < 3; i++) {
     const bl = new THREE.Group();
     bl.rotation.z = (i / 3) * Math.PI * 2;
@@ -878,11 +927,11 @@ function jetNozzle(m, r, len, fx, shellMat = m.carbon) {
     const t = i / 12;
     prof.push(new THREE.Vector2(r * (1.14 - 0.16 * t + 0.05 * Math.sin(t * Math.PI)), (t - 0.5) * len));
   }
-  g.add(part(new THREE.LatheGeometry(prof, 28), shellMat, 0, 0, 0, Math.PI / 2));
-  g.add(part(new THREE.CylinderGeometry(r * 0.9, r * 0.9, len * 0.98, 24, 1, true), m.dark, 0, 0, 0, Math.PI / 2));
-  g.add(part(new THREE.TorusGeometry(r * 0.99, r * 0.09, 10, 28), m.metal, 0, 0, len / 2));
-  g.add(part(new THREE.ConeGeometry(r * 0.32, r * 0.9, 16), m.brushed, 0, 0, len / 2 - r * 0.55, Math.PI / 2));
-  g.add(part(new THREE.CircleGeometry(r * 0.92, 28), m.jet, 0, 0, len / 2 - 0.02));
+  g.add(part(new G.LatheGeometry(prof, 28), shellMat, 0, 0, 0, Math.PI / 2));
+  g.add(part(new G.CylinderGeometry(r * 0.9, r * 0.9, len * 0.98, 24, 1, true), m.dark, 0, 0, 0, Math.PI / 2));
+  g.add(part(new G.TorusGeometry(r * 0.99, r * 0.09, 10, 28), m.metal, 0, 0, len / 2));
+  g.add(part(new G.ConeGeometry(r * 0.32, r * 0.9, 16), m.brushed, 0, 0, len / 2 - r * 0.55, Math.PI / 2));
+  g.add(part(new G.CircleGeometry(r * 0.92, 28), m.jet, 0, 0, len / 2 - 0.02));
   const h = new THREE.Sprite(m.jetHalo);
   h.position.set(0, 0, len / 2 + r * 0.6);
   h.userData.base = r * 3.2;
@@ -904,8 +953,8 @@ function detailGroup(g) {
 // deck cleat: a chrome horn on two feet, horn along X (turn it with ry)
 function cleat(g, m, x, y, z, ry = 0, s = 1) {
   const c = new THREE.Group();
-  c.add(part(new THREE.CapsuleGeometry(0.017 * s, 0.16 * s, 3, 8), m.metal, 0, 0.045 * s, 0, 0, 0, Math.PI / 2));
-  for (const sx of [-0.045, 0.045]) c.add(part(new THREE.CylinderGeometry(0.015 * s, 0.022 * s, 0.05 * s, 8), m.metal, sx * s, 0.022 * s, 0));
+  c.add(part(new G.CapsuleGeometry(0.017 * s, 0.16 * s, 3, 8), m.metal, 0, 0.045 * s, 0, 0, 0, Math.PI / 2));
+  for (const sx of [-0.045, 0.045]) c.add(part(new G.CylinderGeometry(0.015 * s, 0.022 * s, 0.05 * s, 8), m.metal, sx * s, 0.022 * s, 0));
   c.position.set(x, y, z);
   c.rotation.y = ry;
   g.add(c);
@@ -947,7 +996,7 @@ function throttles(m, n = 2) {
   for (let i = 0; i < n; i++) {
     const x = (i - (n - 1) / 2) * 0.045;
     g.add(part(tubeGeo([[x, 0.03, 0], [x, 0.11, -0.04], [x, 0.15, -0.08]], 0.008, 5, false, 3), m.brushed));
-    g.add(part(new THREE.SphereGeometry(0.018, 10, 8), knobMat(), x, 0.152, -0.082));
+    g.add(part(new G.SphereGeometry(0.018, 10, 8), knobMat(), x, 0.152, -0.082));
   }
   return g;
 }
@@ -961,8 +1010,8 @@ function porthole(g, secs, m, sd, z, t, r = 0.065) {
   const p = new THREE.Group();
   p.position.set(x + nx * 0.004, y, z + nz * 0.004);
   p.rotation.y = Math.atan2(nx, nz);
-  p.add(part(new THREE.CircleGeometry(r, 18), m.window, 0, 0, 0.003));
-  p.add(part(new THREE.TorusGeometry(r, r * 0.17, 5, 18), m.metal, 0, 0, 0.004));
+  p.add(part(new G.CircleGeometry(r, 18), m.window, 0, 0, 0.003));
+  p.add(part(new G.TorusGeometry(r, r * 0.17, 5, 18), m.metal, 0, 0, 0.004));
   g.add(p);
 }
 
@@ -990,15 +1039,15 @@ function hatch(g, m, x, y, z, w, d, rx = 0) {
 
 // whip antenna on a small chrome base
 function antenna(g, m, x, y, z, h = 1.1, lean = 0.12) {
-  g.add(part(new THREE.CylinderGeometry(0.02, 0.028, 0.06, 8), m.brushed, x, y + 0.03, z));
+  g.add(part(new G.CylinderGeometry(0.02, 0.028, 0.06, 8), m.brushed, x, y + 0.03, z));
   g.add(part(tubeGeo([[x, y + 0.05, z], [x, y + h * 0.5, z + lean * 0.4], [x, y + h, z + lean]], 0.006, 4, false, 2), m.dark));
 }
 
 // propeller (one merged mesh) that spins with the throttle; faces +Z
 function propeller(m, fx, r = 0.15, blades = 4, mat = m.brushed) {
   const proto = new THREE.Group();
-  proto.add(part(new THREE.ConeGeometry(0.045, 0.13, 10), mat, 0, 0, 0.06, Math.PI / 2));
-  proto.add(part(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), mat, 0, 0, -0.03, Math.PI / 2));
+  proto.add(part(new G.ConeGeometry(0.045, 0.13, 10), mat, 0, 0, 0.06, Math.PI / 2));
+  proto.add(part(new G.CylinderGeometry(0.045, 0.045, 0.08, 10), mat, 0, 0, -0.03, Math.PI / 2));
   for (let i = 0; i < blades; i++) {
     const bl = new THREE.Group();
     bl.rotation.z = (i / blades) * Math.PI * 2;
@@ -1025,7 +1074,7 @@ function canopyFrames(g, mat, c, rx, ry, rz, alphas, r = 0.016) {
 
 // dark floor under a canopy so the cockpit reads as a real cockpit
 function cockpitFloor(g, m, x, y, z, rx, rz, mat = m.dark) {
-  const f = part(new THREE.CircleGeometry(1, 28), mat, x, y, z, -Math.PI / 2);
+  const f = part(new G.CircleGeometry(1, 28), mat, x, y, z, -Math.PI / 2);
   f.scale.set(rx, rz, 1);
   g.add(f);
 }
@@ -1033,6 +1082,7 @@ function cockpitFloor(g, m, x, y, z, rx, rz, mat = m.dark) {
 // red brake light strip (glows brighter when braking) with soft halos
 function brakeLight(g, m, x, y, z, w, halos = [-0.3, 0.3]) {
   g.add(part(rbox(w, 0.024, 0.02, 0.008), m.brake, x, y, z));
+  if (look.hyper) return;
   for (const hx of halos) {
     const s = new THREE.Sprite(m.brakeHalo);
     s.scale.setScalar(0.42);
@@ -1200,7 +1250,7 @@ const BUILDERS = {
     contactShadow(g, secs, 0, 0.1, 2.0, 3.9);
     contactShadow(g, secs, 0, 2.2, 1.75, 1.45);
     // cockpit tub and bubble canopy
-    const tub = part(new THREE.CylinderGeometry(0.75, 0.75, 0.12, 40), m.trim, 0, 0.43, 0.1);
+    const tub = part(new G.CylinderGeometry(0.75, 0.75, 0.12, 40), m.trim, 0, 0.43, 0.1);
     tub.scale.set(1.05, 1, 2.3);
     g.add(tub);
     const cp = canopy(m, 0.75, 1.05, 0.62, 2.3, m.trim);
@@ -1219,8 +1269,8 @@ const BUILDERS = {
     }
     // chrome exhaust tips
     for (const sx of [-0.5, 0.5]) {
-      g.add(part(new THREE.CylinderGeometry(0.1, 0.11, 0.35, 16, 1, true), m.metal, sx, 0.25, L / 2 + 0.05, Math.PI / 2));
-      g.add(part(new THREE.CircleGeometry(0.095, 16), m.dark, sx, 0.25, L / 2 + 0.17));
+      g.add(part(new G.CylinderGeometry(0.1, 0.11, 0.35, 16, 1, true), m.metal, sx, 0.25, L / 2 + 0.05, Math.PI / 2));
+      g.add(part(new G.CircleGeometry(0.095, 16), m.dark, sx, 0.25, L / 2 + 0.17));
     }
     for (const sd of [-1, 1]) {
       sideDecal(g, secs, m.num, sd, -1.5, 0.66, 0.41, 0.62);
@@ -1262,7 +1312,7 @@ const BUILDERS = {
     const cp = canopy(m, 0.55, 0.95, 0.85, 1.7, m.carbon);
     cp.position.set(0, 0.47, 0.25);
     g.add(cp);
-    g.add(part(new THREE.TorusGeometry(0.5, 0.05, 10, 24, Math.PI), m.accent, 0, 0.47, 0.55));
+    g.add(part(new G.TorusGeometry(0.5, 0.05, 10, 24, Math.PI), m.accent, 0, 0.47, 0.55));
     // rear jet pods
     for (const sx of [-0.78, 0.78]) {
       g.add(part(rbox(0.7, 0.55, 1.3, 0.16), m.main, sx, 0.15, 2.3));
@@ -1291,7 +1341,7 @@ const BUILDERS = {
     const neon = new THREE.MeshBasicMaterial({ color: '#7dfcff', toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
     for (const sx of [-1, 1]) {
       g.add(part(rbox(0.5, 0.42, L * 0.72, 0.17), m.accent, sx * (W / 2 - 0.12), 0.05, 0.4));
-      g.add(part(new THREE.CapsuleGeometry(0.035, L * 0.68, 4, 10), neon, sx * (W / 2 + 0.15), 0.1, 0.4, Math.PI / 2));
+      g.add(part(new G.CapsuleGeometry(0.035, L * 0.68, 4, 10), neon, sx * (W / 2 + 0.15), 0.1, 0.4, Math.PI / 2));
       // tail fin with the race number on its outer face
       const fin = new THREE.Group();
       fin.position.set(sx * 0.55, 0.35, 0);
@@ -1381,7 +1431,7 @@ function catDetails(g, m, def, hulls) {
   }
   d.add(part(rbox(0.4, 0.2, 0.01, 0.01), m.metal, 0, 0.68, 1.302));
   d.add(part(rbox(0.32, 0.14, 0.016, 0.01), m.window, 0, 0.68, 1.305));
-  d.add(part(new THREE.CapsuleGeometry(0.012, 0.05, 3, 6), m.metal, 0.13, 0.66, 1.322));
+  d.add(part(new G.CapsuleGeometry(0.012, 0.05, 3, 6), m.metal, 0.13, 0.66, 1.322));
   // helm inside the bubble: floor, seat, console with dials, wheel and throttles
   cockpitFloor(d, m, 0, 0.893, 0.1, 0.4, 0.55, m.deck2);
   const seat = bucketSeat(m, 0.4, 0.2, 0.38);
@@ -1483,7 +1533,7 @@ function hydroDetails(g, m, def, bsecs, ssecs) {
     d.add(part(rbox(0.34, 0.016, 0.28, 0.006), m.grille, x, 0.432, 1.98));
     d.add(part(rbox(0.008, 0.13, 0.86, 0.004), m.carbon, sx * 1.134, 0.12, 2.3));
     nameplate(d, 'TYPHOON', '#ffffff', sx * 1.141, 0.12, 2.3, 0.6, (sx * Math.PI) / 2);
-    d.add(part(new THREE.TorusGeometry(0.37, 0.022, 6, 24), m.brushed, x, 0.05, 2.99));
+    d.add(part(new G.TorusGeometry(0.37, 0.022, 6, 24), m.brushed, x, 0.05, 2.99));
     // mirrors on stalks
     d.add(part(tubeGeo([[sx * 0.5, 0.47, -0.1], [sx * 0.62, 0.6, -0.12]], 0.01, 5), m.dark));
     d.add(part(rbox(0.12, 0.07, 0.04, 0.015), m.main, sx * 0.64, 0.62, -0.12));
@@ -1518,8 +1568,8 @@ function hoverDetails(g, m, def, bsecs, neon) {
   yoke.position.set(0, 0.47, -0.1);
   yoke.rotation.x = -0.35;
   yoke.add(part(rbox(0.34, 0.035, 0.035, 0.012), m.dark));
-  for (const sx of [-1, 1]) yoke.add(part(new THREE.CapsuleGeometry(0.02, 0.09, 3, 8), m.rubber, sx * 0.17, 0.035, 0));
-  yoke.add(part(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 8), m.brushed, 0, 0, -0.15, Math.PI / 2));
+  for (const sx of [-1, 1]) yoke.add(part(new G.CapsuleGeometry(0.02, 0.09, 3, 8), m.rubber, sx * 0.17, 0.035, 0));
+  yoke.add(part(new G.CylinderGeometry(0.018, 0.018, 0.3, 8), m.brushed, 0, 0, -0.15, Math.PI / 2));
   d.add(yoke);
   canopyFrames(d, m.trim, [0, 0.32, 0.1], 0.5775, 0.385, 1.155, [-0.8, 0.8], 0.014);
   // panel seams in the bodywork
@@ -1529,15 +1579,15 @@ function hoverDetails(g, m, def, bsecs, neon) {
   for (const sx of [-1, 1]) {
     const x = sx * 1.33;
     // side pods: intake grille, glowing vents and exhaust, white running lights
-    const intake = part(new THREE.CircleGeometry(1, 20), m.grille, x, 0.05, -1.907, 0, Math.PI, 0);
+    const intake = part(new G.CircleGeometry(1, 20), m.grille, x, 0.05, -1.907, 0, Math.PI, 0);
     intake.scale.set(0.1, 0.08, 1);
     d.add(intake);
-    const rim = part(new THREE.TorusGeometry(1, 0.14, 5, 20), m.metal, x, 0.05, -1.905);
+    const rim = part(new G.TorusGeometry(1, 0.14, 5, 20), m.metal, x, 0.05, -1.905);
     rim.scale.set(0.1, 0.08, 0.1);
     d.add(rim);
     for (let i = 0; i < 3; i++) d.add(part(rbox(0.18, 0.012, 0.055, 0.005), neon, x, 0.262, 1.25 + i * 0.2));
-    d.add(part(new THREE.CircleGeometry(0.07, 18), neon, x, 0.05, 2.707));
-    d.add(part(new THREE.CapsuleGeometry(0.012, 0.16, 3, 6), lampMat('#f4fbff'), x, 0.17, -1.89, 0, 0, Math.PI / 2));
+    d.add(part(new G.CircleGeometry(0.07, 18), neon, x, 0.05, 2.707));
+    d.add(part(new G.CapsuleGeometry(0.012, 0.16, 3, 6), lampMat('#f4fbff'), x, 0.17, -1.89, 0, 0, Math.PI / 2));
     d.add(halo('#e8f6ff', 0.34, x, 0.17, -1.93));
   }
   nameplate(d, def.name, '#7dfcff', 0, 1.087, 2.8, 0.9, 0, -Math.PI / 2);
@@ -1549,7 +1599,35 @@ function hoverDetails(g, m, def, bsecs, neon) {
 // Merge all the little parts into one mesh per material (fast to draw). Moving parts and lights stay separate.
 function bake(root) {
   root.updateMatrixWorld(true);
+  const lean = !!look.hyper; // its shapes have many more triangles, so points that touch are stored once
   const buckets = [new Map(), new Map()], keep = []; // [0] always drawn, [1] detail (hidden far away)
+  const addLean = (o, det) => {
+    const g = o.geometry, I = g.index ? g.index.array : null;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv ? g.attributes.uv.array : null, nv = g.attributes.position.count;
+    const e = o.matrixWorld.elements, q = new THREE.Matrix3().getNormalMatrix(o.matrixWorld).elements, flip = o.matrixWorld.determinant() < 0;
+    const list = Array.isArray(o.material) ? g.groups.map((gr) => [o.material[gr.materialIndex || 0], gr.start, gr.count]) : [[o.material, 0, I ? I.length : nv]];
+    for (const [mat, start, count] of list) {
+      if (!mat) continue;
+      const bk = buckets[det ? 1 : 0];
+      let b = bk.get(mat);
+      if (!b) bk.set(mat, (b = { pos: [], nor: [], uv: [], idx: [], n: 0 }));
+      const map = new Int32Array(nv).fill(-1), end = Math.min(start + count, I ? I.length : nv);
+      const add = (k) => {
+        const v = I ? I[k] : k;
+        if (map[v] < 0) {
+          map[v] = b.n++;
+          const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2], a = N[v * 3], c = N[v * 3 + 1], d = N[v * 3 + 2];
+          b.pos.push(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]);
+          const nx = q[0] * a + q[3] * c + q[6] * d, ny = q[1] * a + q[4] * c + q[7] * d, nz = q[2] * a + q[5] * c + q[8] * d, l = Math.hypot(nx, ny, nz) || 1;
+          b.nor.push(nx / l, ny / l, nz / l);
+          b.uv.push(U ? U[v * 2] : 0, U ? U[v * 2 + 1] : 0);
+        }
+        b.idx.push(map[v]);
+      };
+      for (let k = start; k + 2 < end; k += 3) { add(k); add(flip ? k + 2 : k + 1); add(flip ? k + 1 : k + 2); }
+    }
+  };
   const add = (det, mat, P, N, U, start, count) => {
     const bk = buckets[det ? 1 : 0];
     let b = bk.get(mat);
@@ -1572,7 +1650,7 @@ function bake(root) {
     for (const c of o.children) {
       const dc = det || !!c.userData.detail;
       if (c.userData.keep || c.isSprite) { keep.push([c, dc]); continue; }
-      if (c.isMesh) addMesh(c, dc);
+      if (c.isMesh) (lean ? addLean : addMesh)(c, dc);
       walk(c, dc);
     }
   };
@@ -1591,6 +1669,18 @@ function bake(root) {
 
 function emitBuckets(buckets, out) {
   for (const [mat, list] of buckets) {
+    if (look.hyper) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(list.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(list.nor, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(list.uv, 2));
+      geo.setIndex(list.idx);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat);
+      if (mat.transparent) mesh.renderOrder = 1;
+      out.add(mesh);
+      continue;
+    }
     let n = 0;
     for (const s of list) n += s.count;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
@@ -1650,6 +1740,7 @@ export function createBoatModel(def, { paint = null, number = 7, hi = boatHi, ya
     nameplate: res.nameplate || null, // the yacht's name, which can be repainted live
     detailDist2: res.detailDist2 || DETAIL_DIST2,
   };
+  if (look.hyper) look.hyper.boat(root, def);
   return root;
 }
 
@@ -1724,7 +1815,7 @@ export function palmGeometries(seed) {
     const xa = bend * t0 * t0, xb = bend * t1 * t1;
     const ya = height * t0, yb = height * t1;
     const len = Math.hypot(xb - xa, yb - ya);
-    const seg = new THREE.CylinderGeometry(lerp(0.3, 0.17, t1), lerp(0.3, 0.17, t0) * 1.12, len, 7, 1);
+    const seg = new G.CylinderGeometry(lerp(0.3, 0.17, t1), lerp(0.3, 0.17, t0) * 1.12, len, 7, 1);
     seg.rotateZ(-Math.atan2(xb - xa, yb - ya));
     seg.translate((xa + xb) / 2, (ya + yb) / 2, 0);
     trunk.push(tint(seg, i % 2 ? '#8b6440' : '#6f4c31'));
@@ -1789,11 +1880,11 @@ export function rockGeometry(seed, colorA = '#8e8a9c', colorB = '#a7a0ad') {
 }
 
 export function buoyGeometry() {
-  const body = new THREE.CylinderGeometry(0.42, 0.5, 1.1, 10);
+  const body = new G.CylinderGeometry(0.42, 0.5, 1.1, 10);
   body.translate(0, 0.25, 0);
-  const band = new THREE.CylinderGeometry(0.45, 0.45, 0.16, 10);
+  const band = new G.CylinderGeometry(0.45, 0.45, 0.16, 10);
   band.translate(0, 0.5, 0);
-  const top = new THREE.ConeGeometry(0.3, 0.55, 8);
+  const top = new G.ConeGeometry(0.3, 0.55, 8);
   top.translate(0, 1.07, 0);
   const lamp = new THREE.IcosahedronGeometry(0.13, 0);
   lamp.translate(0, 1.42, 0);
@@ -1801,17 +1892,17 @@ export function buoyGeometry() {
 }
 
 export function coinGeometry() {
-  const disc = new THREE.CylinderGeometry(1, 1, 0.22, 22);
+  const disc = new G.CylinderGeometry(1, 1, 0.22, 22);
   disc.rotateX(Math.PI / 2);
-  const rim = new THREE.TorusGeometry(1, 0.12, 6, 22);
-  const star = new THREE.CylinderGeometry(0.45, 0.45, 0.3, 5);
+  const rim = new G.TorusGeometry(1, 0.12, 6, 22);
+  const star = new G.CylinderGeometry(0.45, 0.45, 0.3, 5);
   star.rotateX(Math.PI / 2);
   return mergeGeos([tint(disc, '#ffd34d'), tint(rim, '#ffb21e'), tint(star, '#fff0a8')]);
 }
 
 export function mountainGeometry(seed, radius, height) {
   const rnd = mulberry32(seed);
-  const g = new THREE.ConeGeometry(radius, height, 9, 4);
+  const g = new G.ConeGeometry(radius, height, 9, 4);
   const p = g.attributes.position;
   const seen = new Map();
   for (let i = 0; i < p.count; i++) {
@@ -1851,9 +1942,9 @@ export function createGate(width) {
   for (const sx of [-1, 1]) {
     const p = new THREE.Group();
     p.position.x = (sx * width) / 2;
-    p.add(mesh(new THREE.CylinderGeometry(0.8, 0.95, 0.9, 10), baseMat, 0, 0.1, 0));
-    p.add(mesh(new THREE.CylinderGeometry(0.26, 0.26, 7.2, 8), barMat, 0, 4.1, 0));
-    p.add(mesh(new THREE.CylinderGeometry(0.75, 0.75, 7.6, 10, 1, true), haloMat, 0, 4.1, 0));
+    p.add(mesh(new G.CylinderGeometry(0.8, 0.95, 0.9, 10), baseMat, 0, 0.1, 0));
+    p.add(mesh(new G.CylinderGeometry(0.26, 0.26, 7.2, 8), barMat, 0, 4.1, 0));
+    p.add(mesh(new G.CylinderGeometry(0.75, 0.75, 7.6, 10, 1, true), haloMat, 0, 4.1, 0));
     p.add(mesh(new THREE.BoxGeometry(0.7, 0.35, 0.7), capMat, 0, 7.85, 0));
     g.add(p);
     posts.push(p);
@@ -1869,7 +1960,7 @@ export function createStartArch(width) {
   const red = new THREE.MeshStandardMaterial({ color: '#e8322d', roughness: 0.5, flatShading: true });
   for (const sx of [-1, 1]) {
     const x = (sx * (width + 3)) / 2;
-    g.add(mesh(new THREE.CylinderGeometry(1.6, 1.9, 1.2, 10), red, x, 0.2, 0));
+    g.add(mesh(new G.CylinderGeometry(1.6, 1.9, 1.2, 10), red, x, 0.2, 0));
     g.add(mesh(new THREE.BoxGeometry(1.3, 10, 1.3), pylon, x, 5.6, 0));
     for (let i = 0; i < 5; i++) g.add(mesh(new THREE.BoxGeometry(1.34, 0.5, 1.34), i % 2 ? dark : red, x, 1.8 + i * 1.6, 0));
   }
@@ -1886,8 +1977,8 @@ export function createChevronSign(pointLeft) {
   if (pointLeft) board.scale.x = -1;
   g.add(board);
   const post = new THREE.MeshStandardMaterial({ color: '#e6ebf5', roughness: 0.6, flatShading: true });
-  g.add(mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.0, 6), post, 0, 0.9, 0));
-  g.add(mesh(new THREE.CylinderGeometry(0.7, 0.8, 0.6, 8), new THREE.MeshStandardMaterial({ color: '#ff7a1a', roughness: 0.5, flatShading: true }), 0, 0, 0));
+  g.add(mesh(new G.CylinderGeometry(0.12, 0.12, 2.0, 6), post, 0, 0.9, 0));
+  g.add(mesh(new G.CylinderGeometry(0.7, 0.8, 0.6, 8), new THREE.MeshStandardMaterial({ color: '#ff7a1a', roughness: 0.5, flatShading: true }), 0, 0, 0));
   return g;
 }
 
@@ -1917,7 +2008,7 @@ export function createRamp(w, len, h) {
   g.add(new THREE.Mesh(sides, new THREE.MeshStandardMaterial({ color: '#e5621f', roughness: 0.7, flatShading: true, side: THREE.DoubleSide })));
   const floatMat = new THREE.MeshStandardMaterial({ color: '#f2f4fa', roughness: 0.5, flatShading: true });
   for (const sx of [-1, 1]) {
-    const f = mesh(new THREE.CylinderGeometry(0.55, 0.55, len * 0.95, 10), floatMat, (sx * w) / 2, -0.25, len / 2);
+    const f = mesh(new G.CylinderGeometry(0.55, 0.55, len * 0.95, 10), floatMat, (sx * w) / 2, -0.25, len / 2);
     f.rotation.x = Math.PI / 2;
     g.add(f);
   }
@@ -1932,16 +2023,16 @@ export function createLighthouse() {
   const H = 17, bands = 6;
   for (let i = 0; i < bands; i++) {
     const r0 = lerp(2.5, 1.55, i / bands), r1 = lerp(2.5, 1.55, (i + 1) / bands);
-    g.add(mesh(new THREE.CylinderGeometry(r1, r0, H / bands, 14), i % 2 ? white : red, 0, (i + 0.5) * (H / bands), 0));
+    g.add(mesh(new G.CylinderGeometry(r1, r0, H / bands, 14), i % 2 ? white : red, 0, (i + 0.5) * (H / bands), 0));
   }
-  g.add(mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.35, 16), dark, 0, H + 0.15, 0));
-  g.add(mesh(new THREE.TorusGeometry(2.1, 0.06, 4, 20), dark, 0, H + 0.9, 0).rotateX(Math.PI / 2));
+  g.add(mesh(new G.CylinderGeometry(2.2, 2.2, 0.35, 16), dark, 0, H + 0.15, 0));
+  g.add(mesh(new G.TorusGeometry(2.1, 0.06, 4, 20), dark, 0, H + 0.9, 0).rotateX(Math.PI / 2));
   const lamp = new THREE.MeshBasicMaterial({ color: '#fff1b0', toneMapped: false });
-  g.add(mesh(new THREE.CylinderGeometry(1.1, 1.1, 1.7, 12), lamp, 0, H + 1.2, 0));
-  g.add(mesh(new THREE.ConeGeometry(1.45, 1.5, 12), red, 0, H + 2.8, 0));
-  g.add(mesh(new THREE.SphereGeometry(0.22, 8, 6), dark, 0, H + 3.65, 0));
+  g.add(mesh(new G.CylinderGeometry(1.1, 1.1, 1.7, 12), lamp, 0, H + 1.2, 0));
+  g.add(mesh(new G.ConeGeometry(1.45, 1.5, 12), red, 0, H + 2.8, 0));
+  g.add(mesh(new G.SphereGeometry(0.22, 8, 6), dark, 0, H + 3.65, 0));
   const beamMat = new THREE.MeshBasicMaterial({ color: '#fff3c4', transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-  const beamGeo = new THREE.ConeGeometry(4, 70, 16, 1, true);
+  const beamGeo = new G.ConeGeometry(4, 70, 16, 1, true);
   beamGeo.translate(0, -35, 0);
   beamGeo.rotateZ(Math.PI / 2);
   const beam = new THREE.Mesh(beamGeo, beamMat);
@@ -1950,7 +2041,7 @@ export function createLighthouse() {
   // keeper's house
   const house = new THREE.Group();
   house.add(mesh(new THREE.BoxGeometry(4, 2.6, 3.2), white, 0, 1.3, 0));
-  const roof = mesh(new THREE.ConeGeometry(3.2, 1.8, 4), red, 0, 3.4, 0);
+  const roof = mesh(new G.ConeGeometry(3.2, 1.8, 4), red, 0, 3.4, 0);
   roof.rotation.y = Math.PI / 4;
   roof.scale.set(1, 1, 0.8);
   house.add(roof);
@@ -1966,10 +2057,10 @@ export function createHut(seed) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: '#b98a5a', roughness: 0.8, flatShading: true });
   const straw = new THREE.MeshStandardMaterial({ color: '#dcb36b', roughness: 0.9, flatShading: true });
-  for (const [x, z] of [[-1.3, -1.1], [1.3, -1.1], [-1.3, 1.1], [1.3, 1.1]]) g.add(mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.6, 5), wood, x, 0.4, z));
+  for (const [x, z] of [[-1.3, -1.1], [1.3, -1.1], [-1.3, 1.1], [1.3, 1.1]]) g.add(mesh(new G.CylinderGeometry(0.12, 0.12, 1.6, 5), wood, x, 0.4, z));
   g.add(mesh(new THREE.BoxGeometry(3.2, 0.2, 2.8), wood, 0, 1.2, 0));
   g.add(mesh(new THREE.BoxGeometry(2.6, 1.7, 2.2), wood, 0, 2.15, 0));
-  const roof = mesh(new THREE.ConeGeometry(2.6, 1.8 + rnd() * 0.6, 4), straw, 0, 3.8, 0);
+  const roof = mesh(new G.ConeGeometry(2.6, 1.8 + rnd() * 0.6, 4), straw, 0, 3.8, 0);
   roof.rotation.y = Math.PI / 4;
   g.add(roof);
   g.add(mesh(new THREE.BoxGeometry(0.7, 1.1, 0.08), new THREE.MeshStandardMaterial({ color: '#3b2a1c' }), 0, 1.85, 1.12));
@@ -1982,7 +2073,7 @@ export function createDock(len) {
   const dark = new THREE.MeshStandardMaterial({ color: '#6b4a2f', roughness: 0.9, flatShading: true });
   g.add(mesh(new THREE.BoxGeometry(3, 0.25, len), wood, 0, 1.0, len / 2));
   for (let z = 1; z < len; z += 4) {
-    for (const sx of [-1.4, 1.4]) g.add(mesh(new THREE.CylinderGeometry(0.16, 0.16, 4, 6), dark, sx, -0.6, z));
+    for (const sx of [-1.4, 1.4]) g.add(mesh(new G.CylinderGeometry(0.16, 0.16, 4, 6), dark, sx, -0.6, z));
   }
   return g;
 }

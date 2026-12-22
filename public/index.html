@@ -95,9 +95,9 @@
       </nav>
       <div class="boat-now"><svg class="ic"><use href="#i-boat"/></svg>BOAT · <span id="menu-boat">SKIPPER</span></div>
       <div class="menu-foot">
-        <button class="link" id="btn-sound" type="button">SOUND: ON</button>
+        <button class="link" id="btn-settings" type="button">SETTINGS</button>
         <span>·</span>
-        <button class="link" id="btn-gfx" type="button">GRAPHICS: AUTO</button>
+        <button class="link" id="btn-sound" type="button">SOUND: ON</button>
         <span>·</span>
         <button class="link" id="btn-logout" type="button">LOG OUT</button>
         <span id="offline-tag" class="hidden">· OFFLINE MODE</span>
@@ -227,7 +227,7 @@
       </div>
       <button class="ghost" id="pz-invite" type="button">INVITE FRIENDS</button>
       <ul class="list hidden" id="pz-friends"></ul>
-      <button class="ghost" id="pz-gfx" type="button">GRAPHICS: AUTO</button>
+      <button class="ghost" id="pz-settings" type="button">SETTINGS</button>
       <button class="ghost fs-only hidden" id="pz-full" type="button">FULL SCREEN</button>
       <button class="ghost" id="pz-quit" type="button">QUIT TO MENU</button>
       <p class="hint keys-only">W/S&nbsp;throttle · A/D&nbsp;steer · SHIFT&nbsp;nitro · R&nbsp;reset · C&nbsp;camera · hold&nbsp;RIGHT&nbsp;MOUSE to&nbsp;look&nbsp;around · T&nbsp;chat · H&nbsp;yacht&nbsp;horn</p>
@@ -343,6 +343,28 @@
         <button class="ghost" type="button" id="yname-later">LATER</button>
       </div>
     </form>
+  </div>
+
+  <!-- ================= SETTINGS ================= -->
+  <div id="settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="set-title">
+    <div class="modal-box">
+      <div class="eyebrow"><svg class="ic"><use href="#i-sun"/></svg>SUNWAKE</div>
+      <h2 class="title" id="set-title">SETTINGS</h2>
+      <span class="lbl">GRAPHICS</span>
+      <div class="gcards" id="set-gfx"></div>
+      <span class="lbl">SOUND</span>
+      <div class="seg" id="set-sound"></div>
+      <div class="row">
+        <button class="cta small" type="button" id="set-done"><span>DONE</span><i>»</i></button>
+        <button class="ghost fs-only hidden" id="set-full" type="button">FULL SCREEN</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hyload" class="hidden" role="status">
+    <div class="hy-title">HYPER REALISTIC</div>
+    <div class="hy-bar"><i id="hyload-bar"></i></div>
+    <div class="boot-msg" id="hyload-msg">Loading…</div>
   </div>
 
   <div id="toasts"></div>

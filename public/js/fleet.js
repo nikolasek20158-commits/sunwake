@@ -3,6 +3,8 @@
 // turbojet hydroplane). models.js hands every builder its kit of shared helpers (K) and the boat's materials (m).
 // Forward is -Z, up is +Y. Each builder returns { group, jets } like the boats in models.js.
 import * as THREE from 'three';
+import { G } from './round.js';
+import { look } from './look.js';
 
 const DS = THREE.DoubleSide;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -17,10 +19,7 @@ function fontTex(K, key, w, h, draw, font) {
   if (!t.userData.fontHook && typeof document !== 'undefined' && document.fonts) {
     t.userData.fontHook = true;
     document.fonts.load(font).then(() => {
-      const c = t.image;
-      const ctx = c.getContext('2d');
-      ctx.clearRect(0, 0, c.width, c.height);
-      draw(ctx, c.width, c.height);
+      t.userData.repaint();
       t.needsUpdate = true;
     }).catch(() => {});
   }
@@ -472,12 +471,12 @@ function outboardMotor(K, mt, fx, o) {
   if (o.tiller) {
     g.add(part(rbox(0.2 * s, 0.14 * s, 0.03 * s, 0.01 * s), mt.pan, 0, -0.05 * s, -0.08 * s));
     for (const x of [-0.07, 0.07]) {
-      g.add(part(new THREE.CylinderGeometry(0.011 * s, 0.011 * s, 0.1 * s, 8), mt.metal, x * s, -0.07 * s, -0.12 * s, Math.PI / 2));
+      g.add(part(new G.CylinderGeometry(0.011 * s, 0.011 * s, 0.1 * s, 8), mt.metal, x * s, -0.07 * s, -0.12 * s, Math.PI / 2));
       g.add(part(rbox(0.1 * s, 0.016 * s, 0.016 * s, 0.006 * s), mt.dark, x * s, -0.07 * s, -0.17 * s));
     }
   }
   // tilt tube and swivel bracket
-  g.add(part(new THREE.CylinderGeometry(0.026 * s, 0.026 * s, 0.27 * s, 12), mt.metal, 0, 0.01 * s, 0.1 * s, 0, 0, Math.PI / 2));
+  g.add(part(new G.CylinderGeometry(0.026 * s, 0.026 * s, 0.27 * s, 12), mt.metal, 0, 0.01 * s, 0.1 * s, 0, 0, Math.PI / 2));
   g.add(part(rbox(0.13 * s, 0.22 * s, 0.11 * s, 0.035 * s), mt.pan, 0, 0.03 * s, 0.16 * s));
   // powerhead: lower pan, the seam, the top cowl with its rear vent, decals on both sides
   g.add(part(rbox(0.34 * s, 0.15 * s, 0.5 * s, 0.05 * s), mt.pan, 0, 0.2 * s, 0.22 * s));
@@ -492,7 +491,7 @@ function outboardMotor(K, mt, fx, o) {
   g.add(part(rbox(0.12 * s, top - bot, 0.2 * s, 0.05 * s), mt.pan, 0, (top + bot) / 2, 0.2 * s));
   g.add(part(rbox(0.3 * s, 0.018 * s, 0.36 * s, 0.008 * s), mt.pan, 0, -sh, 0.23 * s));
   g.add(part(rbox(0.075 * s, 0.1 * s, 0.24 * s, 0.03 * s), mt.pan, 0, -sh - 0.05 * s, 0.21 * s));
-  g.add(part(new THREE.CapsuleGeometry(0.058 * s, 0.2 * s, 4, 14), mt.pan, 0, -sh - 0.11 * s, 0.21 * s, Math.PI / 2));
+  g.add(part(new G.CapsuleGeometry(0.058 * s, 0.2 * s, 4, 14), mt.pan, 0, -sh - 0.11 * s, 0.21 * s, Math.PI / 2));
   g.add(part(finGeo([[0.1 * s, -sh - 0.14 * s], [0.3 * s, -sh - 0.14 * s], [0.31 * s, -sh - 0.3 * s], [0.2 * s, -sh - 0.28 * s]], 0.016 * s), mt.pan));
   for (const sd of [-1, 1]) g.add(part(rbox(0.004, 0.035 * s, 0.07 * s, 0.002), mt.dark, sd * 0.039 * s, -sh - 0.065 * s, 0.17 * s));
   g.add(part(rbox(0.04 * s, 0.035 * s, 0.08 * s, 0.01 * s), mt.dark, 0, -sh - 0.022 * s, 0.37 * s));
@@ -505,12 +504,12 @@ function outboardMotor(K, mt, fx, o) {
     arm.position.set(0, 0.2 * s, 0);
     arm.rotation.x = 0.1;
     arm.add(part(rbox(0.065 * s, 0.05 * s, 0.42 * s, 0.02 * s), mt.pan, 0, 0, -0.24 * s));
-    arm.add(part(new THREE.CapsuleGeometry(0.024 * s, 0.13 * s, 4, 10), mt.rubber, 0, 0, -0.5 * s, Math.PI / 2));
-    arm.add(part(new THREE.CylinderGeometry(0.027 * s, 0.027 * s, 0.014 * s, 14), mt.red, 0, 0, -0.43 * s, Math.PI / 2));
+    arm.add(part(new G.CapsuleGeometry(0.024 * s, 0.13 * s, 4, 10), mt.rubber, 0, 0, -0.5 * s, Math.PI / 2));
+    arm.add(part(new G.CylinderGeometry(0.027 * s, 0.027 * s, 0.014 * s, 14), mt.red, 0, 0, -0.43 * s, Math.PI / 2));
     g.add(arm);
-    g.add(part(new THREE.CylinderGeometry(0.014 * s, 0.014 * s, 0.02 * s, 10), mt.red, 0.05 * s, 0.25 * s, -0.04 * s));
+    g.add(part(new G.CylinderGeometry(0.014 * s, 0.014 * s, 0.02 * s, 10), mt.red, 0.05 * s, 0.25 * s, -0.04 * s));
     g.add(part(tubeGeo([[0.17 * s, 0.19 * s, 0.12 * s], [0.2 * s, 0.27 * s, 0.08 * s], [0.21 * s, 0.33 * s, 0.05 * s]], 0.008 * s, 5), mt.metal));
-    g.add(part(new THREE.SphereGeometry(0.02 * s, 10, 8), mt.rubber, 0.21 * s, 0.335 * s, 0.05 * s));
+    g.add(part(new G.SphereGeometry(0.02 * s, 10, 8), mt.rubber, 0.21 * s, 0.335 * s, 0.05 * s));
     g.add(part(rbox(0.11 * s, 0.026 * s, 0.03 * s, 0.01 * s), mt.dark, 0, 0.36 * s, -0.02 * s));
   } else {
     // steering arm and link, the rigging tube with the cables, and the power trim rams
@@ -519,7 +518,7 @@ function outboardMotor(K, mt, fx, o) {
     g.add(part(tubeGeo([[0.08 * s, 0.22 * s, -0.02 * s], [0.12 * s, 0.25 * s, -0.12 * s], [0.14 * s, 0.32 * s, -0.25 * s]], 0.022 * s, 8), mt.rubber));
     for (const x of [-0.08, 0.08]) g.add(part(tubeGeo([[x * s, -0.16 * s, 0.08 * s], [x * s, 0.04 * s, 0.15 * s]], 0.016 * s, 8), mt.metal));
   }
-  g.add(part(new THREE.CylinderGeometry(0.014 * s, 0.014 * s, 0.03 * s, 8), mt.dark, 0.1 * s, 0.17 * s, -0.04 * s, Math.PI / 2));
+  g.add(part(new G.CylinderGeometry(0.014 * s, 0.014 * s, 0.03 * s, 8), mt.dark, 0.1 * s, 0.17 * s, -0.04 * s, Math.PI / 2));
   return g;
 }
 
@@ -527,21 +526,21 @@ function outboardMotor(K, mt, fx, o) {
 function fishingRod(K, mt, len) {
   const { part } = K;
   const r = new THREE.Group();
-  r.add(part(new THREE.CylinderGeometry(0.014, 0.016, 0.3, 10), mt.cork, 0, 0.15, 0));
-  r.add(part(new THREE.CylinderGeometry(0.0125, 0.0125, 0.07, 10), mt.dark, 0, 0.335, 0));
-  r.add(part(new THREE.CylinderGeometry(0.012, 0.0135, 0.09, 10), mt.cork, 0, 0.415, 0));
+  r.add(part(new G.CylinderGeometry(0.014, 0.016, 0.3, 10), mt.cork, 0, 0.15, 0));
+  r.add(part(new G.CylinderGeometry(0.0125, 0.0125, 0.07, 10), mt.dark, 0, 0.335, 0));
+  r.add(part(new G.CylinderGeometry(0.012, 0.0135, 0.09, 10), mt.cork, 0, 0.415, 0));
   const bl = len - 0.46;
-  r.add(part(new THREE.CylinderGeometry(0.0022, 0.0072, bl, 8), mt.graphite, 0, 0.46 + bl / 2, 0));
+  r.add(part(new G.CylinderGeometry(0.0022, 0.0072, bl, 8), mt.graphite, 0, 0.46 + bl / 2, 0));
   for (let i = 0; i < 6; i++) {
     const t = i / 5, y = 0.6 + t * (bl - 0.12), rr = 0.016 - t * 0.011;
-    r.add(part(new THREE.TorusGeometry(rr, 0.0016, 4, 12), mt.chrome, 0, y, -(rr + 0.008), Math.PI / 2));
+    r.add(part(new G.TorusGeometry(rr, 0.0016, 4, 12), mt.chrome, 0, y, -(rr + 0.008), Math.PI / 2));
   }
   r.add(part(new THREE.BoxGeometry(0.006, 0.05, 0.05), mt.dark, 0, 0.335, -0.03));
-  r.add(part(new THREE.CylinderGeometry(0.022, 0.026, 0.045, 14), mt.dark, 0, 0.35, -0.072));
-  r.add(part(new THREE.CylinderGeometry(0.025, 0.025, 0.028, 16), mt.chrome, 0, 0.388, -0.072));
-  r.add(part(new THREE.TorusGeometry(0.03, 0.0018, 4, 16, Math.PI), mt.chrome, 0, 0.405, -0.072, Math.PI / 2));
+  r.add(part(new G.CylinderGeometry(0.022, 0.026, 0.045, 14), mt.dark, 0, 0.35, -0.072));
+  r.add(part(new G.CylinderGeometry(0.025, 0.025, 0.028, 16), mt.chrome, 0, 0.388, -0.072));
+  r.add(part(new G.TorusGeometry(0.03, 0.0018, 4, 16, Math.PI), mt.chrome, 0, 0.405, -0.072, Math.PI / 2));
   r.add(part(new THREE.BoxGeometry(0.045, 0.006, 0.006), mt.chrome, 0.03, 0.35, -0.072));
-  r.add(part(new THREE.CylinderGeometry(0.006, 0.006, 0.018, 8), mt.dark, 0.052, 0.35, -0.06, Math.PI / 2));
+  r.add(part(new G.CylinderGeometry(0.006, 0.006, 0.018, 8), mt.dark, 0.052, 0.35, -0.06, Math.PI / 2));
   return r;
 }
 
@@ -550,8 +549,8 @@ function danforth(K, mt, s = 1) {
   const { part } = K;
   const a = new THREE.Group();
   a.add(part(new THREE.BoxGeometry(0.03 * s, 0.012 * s, 0.4 * s), mt.galv, 0, 0.006 * s, 0));
-  a.add(part(new THREE.TorusGeometry(0.02 * s, 0.005 * s, 5, 12), mt.galv, 0, 0.008 * s, -0.215 * s, Math.PI / 2));
-  a.add(part(new THREE.CylinderGeometry(0.007 * s, 0.007 * s, 0.36 * s, 6), mt.galv, 0, 0.014 * s, 0.17 * s, 0, 0, Math.PI / 2));
+  a.add(part(new G.TorusGeometry(0.02 * s, 0.005 * s, 5, 12), mt.galv, 0, 0.008 * s, -0.215 * s, Math.PI / 2));
+  a.add(part(new G.CylinderGeometry(0.007 * s, 0.007 * s, 0.36 * s, 6), mt.galv, 0, 0.014 * s, 0.17 * s, 0, 0, Math.PI / 2));
   const sh = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.13 * s, 0), new THREE.Vector2(0.05 * s, 0.25 * s)]);
   for (const e of [-1, 1]) {
     const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.006 * s, bevelEnabled: false });
@@ -566,9 +565,9 @@ function danforth(K, mt, s = 1) {
 function oar(K, mt, len = 2.1) {
   const { part, rbox } = K;
   const o = new THREE.Group();
-  o.add(part(new THREE.CylinderGeometry(0.017, 0.017, 0.16, 10), mt.wood, 0, 0, -0.08, Math.PI / 2));
-  o.add(part(new THREE.CylinderGeometry(0.021, 0.021, len - 0.62, 10), mt.wood, 0, 0, -0.16 - (len - 0.62) / 2, Math.PI / 2));
-  o.add(part(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 10), mt.leather, 0, 0, -0.62, Math.PI / 2));
+  o.add(part(new G.CylinderGeometry(0.017, 0.017, 0.16, 10), mt.wood, 0, 0, -0.08, Math.PI / 2));
+  o.add(part(new G.CylinderGeometry(0.021, 0.021, len - 0.62, 10), mt.wood, 0, 0, -0.16 - (len - 0.62) / 2, Math.PI / 2));
+  o.add(part(new G.CylinderGeometry(0.025, 0.025, 0.16, 10), mt.leather, 0, 0, -0.62, Math.PI / 2));
   o.add(part(rbox(0.15, 0.014, 0.48, 0.006), mt.wood, 0, 0, -len + 0.24));
   return o;
 }
@@ -660,7 +659,8 @@ function skiff(def, m, fx, K) {
   const reg = K.decalMat(textTex(K, 'reg', 'SW 4127 KF', { font: '700 84px Arial, Helvetica, sans-serif', color: '#16181c' }));
   const badge = K.decalMat(textTex(K, 'minnow', 'Minnow 14', { font: 'italic 700 78px "Playfair Display", Georgia, serif', color: '#f6f2e8' }));
   for (const sd of [-1, 1]) {
-    K.sideDecal(g, secs, reg, sd, -1.42, 0.9, 0.12, 0.62);
+    const at = (e) => (s) => lerp(s.ym, s.yd, 0.49) + e * 0.052; // between the two ribs, following their slope
+    g.add(part(K.sidePatch(secs, sd, -1.42 + sd * 0.41, -1.42 - sd * 0.41, at(-1), at(1), { off: 0.012, nu: 10, nv: 4 }), reg));
     K.sideDecal(g, secs, badge, sd, 1.25, 0.62, 0.14, 0.5);
   }
 
@@ -685,8 +685,8 @@ function skiffDetails(d, def, m, fx, K, c) {
   const sw = new THREE.Group();
   sw.position.set(0, 0.2775, 0.15);
   sw.rotation.y = 0.35;
-  sw.add(part(new THREE.CylinderGeometry(0.06, 0.07, 0.02, 16), m.dark, 0, 0.01, 0));
-  sw.add(part(new THREE.CylinderGeometry(0.025, 0.025, 0.1, 10), aluBare, 0, 0.06, 0));
+  sw.add(part(new G.CylinderGeometry(0.06, 0.07, 0.02, 16), m.dark, 0, 0.01, 0));
+  sw.add(part(new G.CylinderGeometry(0.025, 0.025, 0.1, 10), aluBare, 0, 0.06, 0));
   sw.add(part(rbox(0.36, 0.025, 0.34, 0.01), m.dark, 0, 0.115, 0));
   sw.add(part(boxUV(rbox(0.38, 0.07, 0.36, 0.03), 4, true), seat, 0, 0.16, 0));
   const bk = new THREE.Group();
@@ -705,14 +705,14 @@ function skiffDetails(d, def, m, fx, K, c) {
   const tank = new THREE.Group();
   tank.position.set(-0.42, yF, 1.96);
   tank.add(part(rbox(0.3, 0.22, 0.42, 0.05), tankMat, 0, 0.11, 0));
-  tank.add(part(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 14), m.dark, 0.08, 0.232, -0.14));
-  tank.add(part(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 14), m.metal, -0.07, 0.225, -0.14));
+  tank.add(part(new G.CylinderGeometry(0.035, 0.035, 0.03, 14), m.dark, 0.08, 0.232, -0.14));
+  tank.add(part(new G.CylinderGeometry(0.03, 0.03, 0.012, 14), m.metal, -0.07, 0.225, -0.14));
   tank.add(part(tubeGeo([[0, 0.215, 0.06], [0, 0.29, 0.09], [0, 0.29, 0.17], [0, 0.215, 0.2]], 0.012, 6), tankMat));
   tank.add(part(rbox(0.04, 0.03, 0.03, 0.008), m.dark, 0.1, 0.19, 0.215));
   d.add(tank);
   const ys = sAt(zT).yd;
   d.add(part(tubeGeo([[-0.32, 0.22, 2.19], [-0.24, 0.06, 2.12], [-0.05, 0.045, 2.08], [0.07, 0.1, 2.15], [0.09, 0.36, 2.17], [0.1, ys + 0.12, 2.18], [0.1, ys + 0.17, zT - 0.02]], 0.0085, 5, false, 3), m.rubber));
-  const bulb = part(new THREE.SphereGeometry(0.03, 12, 8), m.rubber, -0.15, 0.055, 2.1);
+  const bulb = part(new G.SphereGeometry(0.03, 12, 8), m.rubber, -0.15, 0.055, 2.1);
   bulb.scale.set(1.8, 1, 1);
   bulb.rotation.y = -0.25;
   d.add(bulb);
@@ -743,14 +743,14 @@ function skiffDetails(d, def, m, fx, K, c) {
     o.rotation.y = Math.atan2(-(p0.x - p1.x), -(p0.z - p1.z));
     d.add(o);
     const zl = 0.32, s = sAt(zl), xl = sd * (s.hb - 0.03);
-    d.add(part(new THREE.CylinderGeometry(0.014, 0.014, 0.08, 8), mt.galv, xl, s.yd - 0.02, zl));
-    d.add(part(new THREE.TorusGeometry(0.035, 0.007, 5, 12, Math.PI), mt.galv, xl, s.yd + 0.02, zl, 0, Math.PI / 2, 0));
+    d.add(part(new G.CylinderGeometry(0.014, 0.014, 0.08, 8), mt.galv, xl, s.yd - 0.02, zl));
+    d.add(part(new G.TorusGeometry(0.035, 0.007, 5, 12, Math.PI), mt.galv, xl, s.yd + 0.02, zl, 0, Math.PI / 2, 0));
   }
   // two rods standing in gunwale rod holders
   for (const [z, back] of [[0.55, 0.3], [1.02, 0.5]]) {
     const dir = V3(0.42, 0.82, back).normalize();
     const base = V3(0.78, 0.27, z);
-    const hold = part(new THREE.CylinderGeometry(0.022, 0.019, 0.2, 10, 1, true), aluBare);
+    const hold = part(new G.CylinderGeometry(0.022, 0.019, 0.2, 10, 1, true), aluBare);
     hold.position.copy(base).addScaledVector(dir, 0.08);
     aim(hold, dir);
     d.add(hold);
@@ -766,27 +766,27 @@ function skiffDetails(d, def, m, fx, K, c) {
   anc.rotation.x = K.deckTilt(c.secs, za);
   d.add(anc);
   const rope = std(K, { color: '#dcd2b4', roughness: 0.95 });
-  for (let k = 0; k < 3; k++) d.add(part(new THREE.TorusGeometry(0.1 - k * 0.012, 0.011, 6, 22), rope, 0.14, ya + 0.012 + k * 0.016, -1.5 - k * 0.01, Math.PI / 2 - 0.08));
+  for (let k = 0; k < 3; k++) d.add(part(new G.TorusGeometry(0.1 - k * 0.012, 0.011, 6, 22), rope, 0.14, ya + 0.012 + k * 0.016, -1.5 - k * 0.01, Math.PI / 2 - 0.08));
   d.add(part(tubeGeo([[0.05, ya + 0.02, -1.55], [-0.04, ya + 0.02, -1.75], [-0.1, ya + 0.012, -1.87]], 0.008, 5), rope));
   const zc = -1.98, sc = sAt(zc);
   cleat(d, m, 0, sc.yd - 0.035, zc, Math.PI / 2, 0.8);
   const st = sAt(-L2(def));
-  d.add(part(new THREE.TorusGeometry(0.03, 0.007, 6, 14), mt.galv, 0, st.yk + 0.32, -def.length / 2 + 0.02));
+  d.add(part(new G.TorusGeometry(0.03, 0.007, 6, 14), mt.galv, 0, st.yk + 0.32, -def.length / 2 + 0.02));
   const zl = -2.08, sl = sAt(zl);
   d.add(part(rbox(0.07, 0.035, 0.06, 0.012), m.dark, 0, sl.yd - 0.012, zl));
   lamp(d, '#ff2b2b', -0.02, sl.yd + 0.012, zl - 0.02, 0.012, 0.12);
   lamp(d, '#25ff6a', 0.02, sl.yd + 0.012, zl - 0.02, 0.012, 0.12);
   // white stern light on a removable pole
   const ps = sAt(2.0);
-  d.add(part(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 10), m.dark, -(ps.hb - 0.08), ps.yd, 2.0));
-  d.add(part(new THREE.CylinderGeometry(0.009, 0.009, 0.9, 6), aluBare, -(ps.hb - 0.08), ps.yd + 0.45, 2.0));
+  d.add(part(new G.CylinderGeometry(0.03, 0.03, 0.04, 10), m.dark, -(ps.hb - 0.08), ps.yd, 2.0));
+  d.add(part(new G.CylinderGeometry(0.009, 0.009, 0.9, 6), aluBare, -(ps.hb - 0.08), ps.yd + 0.45, 2.0));
   lamp(d, '#fff4dc', -(ps.hb - 0.08), ps.yd + 0.92, 2.0, 0.025, 0.22);
   // fish finder on a swivel mount, the transducer and its cable on the transom
   const ff = new THREE.Group();
   const sf = sAt(1.22);
   ff.position.set(sf.hb - 0.1, sf.yd + 0.01, 1.22);
   ff.rotation.y = -0.9;
-  ff.add(part(new THREE.CylinderGeometry(0.03, 0.035, 0.03, 10), m.dark, 0, 0.015, 0));
+  ff.add(part(new G.CylinderGeometry(0.03, 0.035, 0.03, 10), m.dark, 0, 0.015, 0));
   ff.add(part(rbox(0.03, 0.07, 0.03, 0.01), m.dark, 0, 0.06, 0));
   ff.add(part(rbox(0.17, 0.12, 0.05, 0.015), m.dark, 0, 0.12, 0, -0.25));
   ff.add(part(new THREE.PlaneGeometry(0.135, 0.095), std(K, { map: sonarTex(K), emissive: '#ffffff', emissiveMap: sonarTex(K), roughness: 0.2 }), 0, 0.124, 0.026, -0.25));
@@ -798,7 +798,7 @@ function skiffDetails(d, def, m, fx, K, c) {
     const x = sd * (sAt(zT).hb - 0.13), y = sAt(zT).yd;
     d.add(part(tubeGeo([[x - 0.07, y - 0.01, zT - 0.02], [x - 0.06, y + 0.05, zT + 0.02], [x + 0.06, y + 0.05, zT + 0.02], [x + 0.07, y - 0.01, zT - 0.02]], 0.011, 6), aluBare));
   }
-  d.add(part(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 10), std(K, { color: '#b38a3e', metalness: 1, roughness: 0.35 }), -0.22, -0.24, zT + 0.012, Math.PI / 2));
+  d.add(part(new G.CylinderGeometry(0.02, 0.02, 0.03, 10), std(K, { color: '#b38a3e', metalness: 1, roughness: 0.35 }), -0.22, -0.24, zT + 0.012, Math.PI / 2));
   // inside frames over the rivet rows
   for (const z of [-0.75, -0.25, 0.75, 1.25]) {
     for (const sd of [-1, 1]) d.add(part(K.sidePatch(c.secs, sd, z + 0.02, z - 0.02, () => yF, (s) => s.yd - 0.03, { off: -0.014, nu: 1, nv: 4 }), aluBare));
@@ -820,7 +820,7 @@ function pontoonTube(R, zEnd, zNose, zTip) {
     const t = i / 12;
     pts.push(new THREE.Vector2(Math.max(0.0005, R * Math.sqrt(Math.max(0, 1 - t ** 1.8))), lerp(zNose, zTip, t)));
   }
-  const geo = new THREE.LatheGeometry(pts, 30);
+  const geo = new G.LatheGeometry(pts, 30);
   geo.rotateX(Math.PI / 2);
   const P = geo.attributes.position;
   for (let i = 0; i < P.count; i++) {
@@ -845,7 +845,7 @@ function pontoon(def, m, fx, K) {
   // three tubes, weld rings, lifting strakes, the motor pod on the centre one
   for (const [x, zEnd, zNose, zTip] of [[-0.98, 3.1, -2.35, -3.2], [0, 3.22, -2.2, -3.05], [0.98, 3.1, -2.35, -3.2]]) {
     g.add(part(pontoonTube(R, zEnd, zNose, zTip), tubeMat, x, tubeY, 0));
-    for (const z of [zNose, -0.55, 1.35]) g.add(part(new THREE.TorusGeometry(R + 0.002, 0.006, 5, 30), frame, x, tubeY, z));
+    for (const z of [zNose, -0.55, 1.35]) g.add(part(new G.TorusGeometry(R + 0.002, 0.006, 5, 30), frame, x, tubeY, z));
     for (const a of x === 0 ? [-2.3, -0.84] : [x < 0 ? -2.45 : -0.69, x < 0 ? -2.95 : -0.19]) {
       g.add(part(tubeGeo([[x + Math.cos(a) * R, tubeY + Math.sin(a) * R, zEnd - 0.1], [x + Math.cos(a) * R, tubeY + Math.sin(a) * R, zNose + 0.1]], 0.016, 5, false, 1), tubeMat));
     }
@@ -901,7 +901,7 @@ function pontoon(def, m, fx, K) {
       if (i) acc += Math.hypot(x - run[i - 1][0], z - run[i - 1][1]);
       if (i === 0 || i === run.length - 1 || acc > 0.68) {
         acc = 0;
-        g.add(part(new THREE.CylinderGeometry(0.017, 0.017, yRail - yD, 8), frame, x, (yRail + yD) / 2, z));
+        g.add(part(new G.CylinderGeometry(0.017, 0.017, yRail - yD, 8), frame, x, (yRail + yD) / 2, z));
       }
     });
   }
@@ -949,9 +949,9 @@ function pontoon(def, m, fx, K) {
   couch(0.33, 2.25, 1.5, Math.PI / 2);
   couch(0.94, 1.6, 0.8, Math.PI);
   // table between the bow lounges
-  g.add(part(new THREE.CylinderGeometry(0.045, 0.06, 0.3, 12), frame, 0, yD + 0.15, -1.85));
-  g.add(part(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 10), frame, 0, yD + 0.5, -1.85));
-  g.add(part(new THREE.CylinderGeometry(0.34, 0.34, 0.035, 32), baseMat, 0, yD + 0.72, -1.85));
+  g.add(part(new G.CylinderGeometry(0.045, 0.06, 0.3, 12), frame, 0, yD + 0.15, -1.85));
+  g.add(part(new G.CylinderGeometry(0.03, 0.03, 0.42, 10), frame, 0, yD + 0.5, -1.85));
+  g.add(part(new G.CylinderGeometry(0.34, 0.34, 0.035, 32), baseMat, 0, yD + 0.72, -1.85));
   // helm console with gauges, wheel, throttle and a small windscreen; captain's chair behind it
   const hc = new THREE.Group();
   hc.position.set(0.9, yD, -0.5);
@@ -970,8 +970,8 @@ function pontoon(def, m, fx, K) {
   const chair = K.bucketSeat(m, 0.5, 0.36, 0.48);
   chair.position.set(0.9, yD + 0.46, 0.45);
   g.add(chair);
-  g.add(part(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 10), frame, 0.9, yD + 0.23, 0.45));
-  g.add(part(new THREE.CylinderGeometry(0.16, 0.18, 0.02, 20), frame, 0.9, yD + 0.01, 0.45));
+  g.add(part(new G.CylinderGeometry(0.04, 0.04, 0.42, 10), frame, 0.9, yD + 0.23, 0.45));
+  g.add(part(new G.CylinderGeometry(0.16, 0.18, 0.02, 20), frame, 0.9, yD + 0.01, 0.45));
   // cabinet with a counter on the left, by the stern gate
   g.add(part(rbox(0.5, 0.78, 0.66, 0.04), baseMat, -0.95, yD + 0.39, 1.35));
   g.add(part(rbox(0.54, 0.04, 0.7, 0.015), std(K, { color: '#a9a49b', roughness: 0.28 }), -0.95, yD + 0.8, 1.35));
@@ -1024,41 +1024,41 @@ function pontoonDetails(d, def, m, K, c) {
   // cleats outside the fence (along the rounded bow corners and at the stern), ladder and fuel filler on the aft deck
   for (const [x, z, ry] of [[-1.13, -2.83, Math.PI / 4], [1.13, -2.83, -Math.PI / 4], [-1.2, 3.02, Math.PI / 2], [1.2, 3.02, Math.PI / 2]]) cleat(d, m, x, yD, z, ry, 0.9);
   K.ladder(d, m, -0.85, yD, 3.12, 0.95, 0.36, 4);
-  d.add(part(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 16), m.metal, 0.6, yD + 0.006, 2.9));
+  d.add(part(new G.CylinderGeometry(0.045, 0.045, 0.012, 16), m.metal, 0.6, yD + 0.006, 2.9));
   // navigation lights on the bow rail, the stern light on a pole
   for (const [x, col] of [[-0.62, '#ff2b2b'], [0.62, '#25ff6a']]) {
     d.add(part(rbox(0.07, 0.05, 0.05, 0.015), m.dark, x, yRail + 0.045, -2.94));
     lamp(d, col, x, yRail + 0.06, -2.97, 0.016, 0.16);
   }
-  d.add(part(new THREE.CylinderGeometry(0.012, 0.012, 1.05, 6), frame, 1.12, yRail + 0.52, 2.5));
+  d.add(part(new G.CylinderGeometry(0.012, 0.012, 1.05, 6), frame, 1.12, yRail + 0.52, 2.5));
   lamp(d, '#fff4dc', 1.12, yRail + 1.06, 2.5, 0.025, 0.24);
   // speakers in the couch bases, blue courtesy lights along the floor
   for (const [x, z, ry] of [[-0.66, -1.64, Math.PI / 2], [0.66, -1.64, -Math.PI / 2], [-0.66, -0.4, Math.PI / 2], [-0.66, 0.35, Math.PI / 2]]) {
-    d.add(part(new THREE.CircleGeometry(0.075, 20), m.dark, x + Math.sign(-x) * 0.002, yD + 0.2, z, 0, ry, 0));
-    d.add(part(new THREE.TorusGeometry(0.075, 0.008, 5, 20), m.metal, x + Math.sign(-x) * 0.004, yD + 0.2, z, 0, ry, 0));
+    d.add(part(new G.CircleGeometry(0.075, 20), m.dark, x + Math.sign(-x) * 0.002, yD + 0.2, z, 0, ry, 0));
+    d.add(part(new G.TorusGeometry(0.075, 0.008, 5, 20), m.metal, x + Math.sign(-x) * 0.004, yD + 0.2, z, 0, ry, 0));
   }
   for (const [x, z] of [[-0.65, -2.0], [-0.65, -1.3], [0.65, -2.0], [0.65, -1.3], [-0.65, -0.9], [-0.65, 0.7], [0.32, 1.95], [-0.2, 1.95]]) lamp(d, '#49b6ff', x, yD + 0.03, z, 0.01, 0.1);
   // cup holders on the table, the stereo at the helm, a compass on the dash
-  for (const [x, z] of [[0.18, -1.75], [-0.18, -1.95], [-0.1, -1.62]]) d.add(part(new THREE.TorusGeometry(0.04, 0.008, 5, 16), m.metal, x, yD + 0.74, z, Math.PI / 2));
+  for (const [x, z] of [[0.18, -1.75], [-0.18, -1.95], [-0.1, -1.62]]) d.add(part(new G.TorusGeometry(0.04, 0.008, 5, 16), m.metal, x, yD + 0.74, z, Math.PI / 2));
   d.add(part(rbox(0.2, 0.06, 0.012, 0.01), m.dark, 0.9, yD + 0.62, -0.163));
   d.add(part(rbox(0.16, 0.012, 0.004, 0.003), K.lampMat('#5ad1ff'), 0.9, yD + 0.63, -0.156));
-  d.add(part(new THREE.SphereGeometry(0.045, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.glass, 0.72, yD + 0.86, -0.42));
-  d.add(part(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 14), m.dark, 0.72, yD + 0.855, -0.42));
+  d.add(part(new G.SphereGeometry(0.045, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.glass, 0.72, yD + 0.86, -0.42));
+  d.add(part(new G.CylinderGeometry(0.05, 0.05, 0.02, 14), m.dark, 0.72, yD + 0.855, -0.42));
   // throttle lever on the side of the console
   d.add(part(rbox(0.04, 0.12, 0.14, 0.015), m.dark, 1.215, yD + 0.62, -0.35));
   d.add(part(tubeGeo([[1.24, yD + 0.64, -0.35], [1.27, yD + 0.74, -0.38], [1.28, yD + 0.8, -0.42]], 0.01, 5), m.metal));
-  d.add(part(new THREE.SphereGeometry(0.025, 10, 8), K.knobMat(), 1.28, yD + 0.81, -0.43));
+  d.add(part(new G.SphereGeometry(0.025, 10, 8), K.knobMat(), 1.28, yD + 0.81, -0.43));
   // a small stainless sink and tap in the counter
-  d.add(part(new THREE.CircleGeometry(0.12, 24), m.brushed, -0.95, yD + 0.822, 1.45, -Math.PI / 2));
-  d.add(part(new THREE.TorusGeometry(0.12, 0.008, 5, 24), m.metal, -0.95, yD + 0.822, 1.45, Math.PI / 2));
+  d.add(part(new G.CircleGeometry(0.12, 24), m.brushed, -0.95, yD + 0.822, 1.45, -Math.PI / 2));
+  d.add(part(new G.TorusGeometry(0.12, 0.008, 5, 24), m.metal, -0.95, yD + 0.822, 1.45, Math.PI / 2));
   d.add(part(tubeGeo([[-1.12, yD + 0.82, 1.45], [-1.12, yD + 0.98, 1.45], [-1.04, yD + 1.0, 1.45], [-0.99, yD + 0.95, 1.45]], 0.01, 6), m.metal));
   // grab rail on the counter, life ring hanging on the stern rail
   d.add(part(tubeGeo([[-0.72, yD + 0.82, 1.1], [-0.7, yD + 0.9, 1.1], [-0.7, yD + 0.9, 1.6], [-0.72, yD + 0.82, 1.6]], 0.012, 6), m.metal));
   // life ring with four white tapes wrapped round it, hanging on the stern rail
   const ring = std(K, { color: '#f36a1f', roughness: 0.6 });
   const tape = std(K, { color: '#f4f2ea', roughness: 0.7 });
-  const tapeGeo = new THREE.TorusGeometry(0.051, 0.012, 6, 12).rotateY(Math.PI / 2);
-  d.add(part(new THREE.TorusGeometry(0.2, 0.05, 10, 26), ring, 0.6, yRail - 0.24, 2.6));
+  const tapeGeo = new G.TorusGeometry(0.051, 0.012, 6, 12).rotateY(Math.PI / 2);
+  d.add(part(new G.TorusGeometry(0.2, 0.05, 10, 26), ring, 0.6, yRail - 0.24, 2.6));
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     d.add(part(tapeGeo, tape, 0.6 + Math.cos(a) * 0.2, yRail - 0.24 + Math.sin(a) * 0.2, 2.6, 0, 0, a + Math.PI / 2));
@@ -1150,20 +1150,20 @@ function classic(def, m, fx, K) {
   const gaugeMat = new THREE.MeshBasicMaterial({ map: classicGaugeTex(K) });
   const zd = cockpits[0][0] + 0.004, sd0 = secAt(secs, zd), yDash = K.deckY(sd0, 0) - 0.14;
   for (const [x, y, r] of [[0.38, yDash + 0.02, 0.058], [0.2, yDash, 0.042], [0.56, yDash, 0.042], [-0.05, yDash, 0.035], [0.05, yDash - 0.07, 0.03]]) {
-    g.add(part(new THREE.CircleGeometry(r, 26), gaugeMat, x, y, zd + 0.002));
-    g.add(part(new THREE.TorusGeometry(r, 0.008, 6, 26), m.metal, x, y, zd + 0.004));
+    g.add(part(new G.CircleGeometry(r, 26), gaugeMat, x, y, zd + 0.002));
+    g.add(part(new G.TorusGeometry(r, 0.008, 6, 26), m.metal, x, y, zd + 0.004));
   }
   const wheel = new THREE.Group();
   wheel.position.set(0.38, yDash - 0.03, -1.0);
   wheel.rotation.x = -0.48;
-  wheel.add(part(new THREE.TorusGeometry(0.2, 0.013, 10, 44), ivory));
-  wheel.add(part(new THREE.TorusGeometry(0.1, 0.005, 6, 30), m.metal));
-  wheel.add(part(new THREE.CylinderGeometry(0.035, 0.035, 0.04, 16), m.metal, 0, 0, 0, Math.PI / 2));
+  wheel.add(part(new G.TorusGeometry(0.2, 0.013, 10, 44), ivory));
+  wheel.add(part(new G.TorusGeometry(0.1, 0.005, 6, 30), m.metal));
+  wheel.add(part(new G.CylinderGeometry(0.035, 0.035, 0.04, 16), m.metal, 0, 0, 0, Math.PI / 2));
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
-    wheel.add(part(new THREE.CylinderGeometry(0.006, 0.006, 0.19, 6), m.metal, Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0, 0, 0, a - Math.PI / 2));
+    wheel.add(part(new G.CylinderGeometry(0.006, 0.006, 0.19, 6), m.metal, Math.cos(a) * 0.1, Math.sin(a) * 0.1, 0, 0, 0, a - Math.PI / 2));
   }
-  wheel.add(part(new THREE.CylinderGeometry(0.018, 0.022, 0.3, 10), m.metal, 0, 0, -0.15, Math.PI / 2));
+  wheel.add(part(new G.CylinderGeometry(0.018, 0.022, 0.3, 10), m.metal, 0, 0, -0.15, Math.PI / 2));
   g.add(wheel);
   // engine hatch between the cockpits: chrome louvres and handles
   for (const sx of [-1, 1]) {
@@ -1202,20 +1202,20 @@ function classicDetails(d, def, m, K, c) {
   const dy = (z, x = 0) => K.deckY(secAt(secs, z), x);
   // bow: torpedo light with red and green lenses, a pennant staff, cleat, twin trumpet horns, cowl vents
   const zb = -3.08;
-  const bl = part(new THREE.CapsuleGeometry(0.026, 0.13, 6, 14), m.metal, 0, dy(zb) + 0.05, zb, Math.PI / 2);
+  const bl = part(new G.CapsuleGeometry(0.026, 0.13, 6, 14), m.metal, 0, dy(zb) + 0.05, zb, Math.PI / 2);
   d.add(bl);
   d.add(part(rbox(0.02, 0.05, 0.06, 0.008), m.metal, 0, dy(zb) + 0.022, zb + 0.02));
   lamp(d, '#ff2b2b', -0.024, dy(zb) + 0.052, zb - 0.03, 0.013, 0.13);
   lamp(d, '#25ff6a', 0.024, dy(zb) + 0.052, zb - 0.03, 0.013, 0.13);
   const zs = -L / 2 + 0.08;
-  d.add(part(new THREE.CylinderGeometry(0.008, 0.01, 0.42, 8), m.metal, 0, dy(zs) + 0.21, zs));
+  d.add(part(new G.CylinderGeometry(0.008, 0.01, 0.42, 8), m.metal, 0, dy(zs) + 0.21, zs));
   const pen = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0, 0.11), new THREE.Vector2(0.24, 0.055)]);
   d.add(part(new THREE.ShapeGeometry(pen), std(K, { color: '#c8201f', roughness: 0.7 }), 0.004, dy(zs) + 0.3, zs, 0, -Math.PI / 2, 0));
   cleat(d, m, 0, dy(-2.75), -2.75, Math.PI / 2, 0.9);
   for (const sx of [-0.11, 0.11]) {
     const prof = [];
     for (let i = 0; i <= 10; i++) { const t = i / 10; prof.push(new THREE.Vector2(0.012 + 0.05 * t ** 3, -0.2 * t)); }
-    const horn = part(new THREE.LatheGeometry(prof, 18), m.metal, sx, dy(-2.3) + 0.05, -2.2, Math.PI / 2);
+    const horn = part(new G.LatheGeometry(prof, 18), m.metal, sx, dy(-2.3) + 0.05, -2.2, Math.PI / 2);
     d.add(horn);
     d.add(part(rbox(0.03, 0.05, 0.05, 0.01), m.metal, sx, dy(-2.3) + 0.025, -2.18));
   }
@@ -1224,8 +1224,8 @@ function classicDetails(d, def, m, K, c) {
     d.add(part(tubeGeo([[sx, y, z + 0.05], [sx, y + 0.1, z + 0.03], [sx, y + 0.15, z - 0.03]], 0.035, 12, false, 4), m.metal));
     const prof = [];
     for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push(new THREE.Vector2(0.035 + 0.035 * t * t, 0.09 * t)); }
-    d.add(part(new THREE.LatheGeometry(prof, 18), m.metal, sx, y + 0.16, z - 0.04, -Math.PI / 2 + 0.25));
-    d.add(part(new THREE.CircleGeometry(0.066, 18), m.dark, sx, y + 0.17, z - 0.13, 0, 0.0, 0));
+    d.add(part(new G.LatheGeometry(prof, 18), m.metal, sx, y + 0.16, z - 0.04, -Math.PI / 2 + 0.25));
+    d.add(part(new G.CircleGeometry(0.066, 18), m.dark, sx, y + 0.17, z - 0.13, 0, 0.0, 0));
   }
   // gear and throttle levers with ivory knobs, a grab bar for the passenger, the ignition
   const [zf0] = c.cockpits[0];
@@ -1233,22 +1233,22 @@ function classicDetails(d, def, m, K, c) {
   d.add(part(rbox(0.04, 0.1, 0.16, 0.012), m.metal, xr, 0.36, -0.85));
   for (const [dz, col] of [[-0.03, ivory], [0.03, K.knobMat()]]) {
     d.add(part(tubeGeo([[xr - 0.01, 0.39, -0.85 + dz], [xr - 0.03, 0.5, -0.88 + dz], [xr - 0.04, 0.56, -0.92 + dz]], 0.007, 5), m.metal));
-    d.add(part(new THREE.SphereGeometry(0.022, 12, 8), col, xr - 0.04, 0.57, -0.925 + dz));
+    d.add(part(new G.SphereGeometry(0.022, 12, 8), col, xr - 0.04, 0.57, -0.925 + dz));
   }
   const yDash = K.deckY(secAt(secs, zf0), 0) - 0.14;
   d.add(part(tubeGeo([[-0.6, yDash + 0.03, zf0 + 0.01], [-0.58, yDash + 0.07, zf0 + 0.06], [-0.3, yDash + 0.07, zf0 + 0.06], [-0.28, yDash + 0.03, zf0 + 0.01]], 0.011, 6), m.metal));
-  d.add(part(new THREE.CylinderGeometry(0.018, 0.018, 0.015, 14), m.metal, 0.1, yDash - 0.07, zf0 + 0.008, Math.PI / 2));
+  d.add(part(new G.CylinderGeometry(0.018, 0.018, 0.015, 14), m.metal, 0.1, yDash - 0.07, zf0 + 0.008, Math.PI / 2));
   // engine hatch handles
   for (const sx of [-0.25, 0.25]) d.add(part(tubeGeo([[sx - 0.06, dy(0.08, sx), 0.08], [sx - 0.05, dy(0.08, sx) + 0.03, 0.08], [sx + 0.05, dy(0.08, sx) + 0.03, 0.08], [sx + 0.06, dy(0.08, sx), 0.08]], 0.008, 5), m.metal));
   // afterdeck: the ensign on its staff, stern light, cleats, filler cap, clamshell vents
   const zf = L / 2 - 0.12, yf = dy(zf);
   const dir = V3(0, Math.cos(0.32), Math.sin(0.32));
-  d.add(part(new THREE.CylinderGeometry(0.02, 0.024, 0.04, 12), m.metal, 0, yf + 0.02, zf));
-  const staff = part(new THREE.CylinderGeometry(0.008, 0.011, 0.9, 8), m.metal);
+  d.add(part(new G.CylinderGeometry(0.02, 0.024, 0.04, 12), m.metal, 0, yf + 0.02, zf));
+  const staff = part(new G.CylinderGeometry(0.008, 0.011, 0.9, 8), m.metal);
   staff.position.set(0, yf + dir.y * 0.45, zf + dir.z * 0.45);
   staff.rotation.x = 0.32;
   d.add(staff);
-  d.add(part(new THREE.SphereGeometry(0.016, 10, 8), m.metal, 0, yf + dir.y * 0.9, zf + dir.z * 0.9));
+  d.add(part(new G.SphereGeometry(0.016, 10, 8), m.metal, 0, yf + dir.y * 0.9, zf + dir.z * 0.9));
   const top = V3(0, yf + dir.y * 0.86, zf + dir.z * 0.86);
   const rows = [];
   for (let i = 0; i <= 4; i++) {
@@ -1261,21 +1261,21 @@ function classicDetails(d, def, m, K, c) {
   }
   d.add(part(K.gridGeo(rows, (p, i, j) => [j / 8, 1 - i / 4]), std(K, { map: ensignTex(K), roughness: 0.8 })));
   const xl = -(secAt(secs, zf).hb - 0.18);
-  d.add(part(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 8), m.metal, xl, yf + 0.25, zf - 0.05));
+  d.add(part(new G.CylinderGeometry(0.008, 0.008, 0.5, 8), m.metal, xl, yf + 0.25, zf - 0.05));
   lamp(d, '#fff4dc', xl, yf + 0.52, zf - 0.05, 0.022, 0.2);
   for (const sx of [-1, 1]) {
     const z = L / 2 - 0.35, x = sx * (secAt(secs, z).hb - 0.12);
     cleat(d, m, x, dy(z, x), z, Math.PI / 2, 0.8);
     const z2 = 2.62, x2 = sx * 0.42;
-    d.add(part(new THREE.SphereGeometry(0.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.metal, x2, dy(z2, x2), z2));
+    d.add(part(new G.SphereGeometry(0.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.metal, x2, dy(z2, x2), z2));
     d.add(part(rbox(0.1, 0.03, 0.012, 0.005), m.dark, x2, dy(z2, x2) + 0.025, z2 + 0.064));
   }
-  d.add(part(new THREE.CylinderGeometry(0.04, 0.04, 0.012, 16), m.metal, 0.55, dy(2.45, 0.55) + 0.006, 2.45));
+  d.add(part(new G.CylinderGeometry(0.04, 0.04, 0.012, 16), m.metal, 0.55, dy(2.45, 0.55) + 0.006, 2.45));
   // chrome exhaust outlets and lifting eyes on the transom
   for (const sx of [-0.55, 0.55]) {
-    d.add(part(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 16, 1, true), m.metal, sx, 0.02, L / 2 + 0.02, Math.PI / 2));
-    d.add(part(new THREE.CircleGeometry(0.046, 16), m.dark, sx, 0.02, L / 2 + 0.008));
-    d.add(part(new THREE.TorusGeometry(0.025, 0.006, 6, 12), m.metal, sx * 1.35, 0.3, L / 2 + 0.012));
+    d.add(part(new G.CylinderGeometry(0.05, 0.05, 0.05, 16, 1, true), m.metal, sx, 0.02, L / 2 + 0.02, Math.PI / 2));
+    d.add(part(new G.CircleGeometry(0.046, 16), m.dark, sx, 0.02, L / 2 + 0.008));
+    d.add(part(new G.TorusGeometry(0.025, 0.006, 6, 12), m.metal, sx * 1.35, 0.3, L / 2 + 0.012));
   }
 }
 
@@ -1335,14 +1335,14 @@ function racecat(def, m, fx, K) {
 
   // safety-cell canopy: painted shell, dark tinted windows with rubber seals
   const cz = -0.6, cy = yDeck(0, cz) - 0.03, CS = [0.78, 0.52, 1.45];
-  const shell = part(new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2), m.main, 0, cy, cz);
+  const shell = part(new G.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2), m.main, 0, cy, cz);
   shell.scale.set(...CS);
   g.add(shell);
   const ell = (phi, th, k) => [-Math.cos(phi) * Math.sin(th) * CS[0] * k, cy + Math.cos(th) * CS[1] * k, cz + Math.sin(phi) * Math.sin(th) * CS[2] * k];
   const tint = std(K, { color: '#0b121c', roughness: 0.04, metalness: 0.55, envMapIntensity: 1.8 });
   const windows = [[Math.PI * 1.5 - 0.72, Math.PI * 1.5 + 0.72, 0.42, 1.2], [Math.PI + 0.12, Math.PI + 0.72, 0.72, 1.3], [Math.PI * 2 - 0.72, Math.PI * 2 - 0.12, 0.72, 1.3]];
   for (const [p0, p1, t0, t1] of windows) {
-    const w = part(new THREE.SphereGeometry(1, 24, 8, p0, p1 - p0, t0, t1 - t0), tint, 0, cy, cz);
+    const w = part(new G.SphereGeometry(1, 24, 8, p0, p1 - p0, t0, t1 - t0), tint, 0, cy, cz);
     w.scale.set(CS[0] * 1.006, CS[1] * 1.006, CS[2] * 1.006);
     g.add(w);
     const pts = [];
@@ -1388,8 +1388,8 @@ function racecat(def, m, fx, K) {
     g.add(part(rbox(0.36, 0.02, 0.24, 0.008), m.brushed, sx * SX, -0.47, L / 2 + 0.12));
     for (const ex of [0.2, 0.62]) {
       if (ex > 0.5 && Math.abs(sx * ex) > xi(L / 2)) continue;
-      g.add(part(new THREE.CylinderGeometry(0.07, 0.075, 0.2, 18, 1, true), heat, sx * ex * 0.9, 0.36, L / 2 + 0.08, Math.PI / 2));
-      g.add(part(new THREE.CircleGeometry(0.066, 18), m.dark, sx * ex * 0.9, 0.36, L / 2 + 0.02));
+      g.add(part(new G.CylinderGeometry(0.07, 0.075, 0.2, 18, 1, true), heat, sx * ex * 0.9, 0.36, L / 2 + 0.08, Math.PI / 2));
+      g.add(part(new G.CircleGeometry(0.066, 18), m.dark, sx * ex * 0.9, 0.36, L / 2 + 0.02));
     }
   }
   if (m.hi) racecatDetails(K.detailGroup(g), def, m, K, { yDeck, cz, cy, CS, finTop, sAt, SX });
@@ -1421,12 +1421,12 @@ function racecatDetails(d, def, m, K, c) {
   const roofAt = (x, z) => cy + CS[1] * Math.sqrt(Math.max(0, 1 - (x / CS[0]) ** 2 - ((z - cz) / CS[2]) ** 2));
   const halfW = (y, z) => CS[0] * Math.sqrt(Math.max(0, 1 - ((y - cy) / CS[1]) ** 2 - ((z - cz) / CS[2]) ** 2));
   for (const [w, dd, x, z] of [[0.5, 0.012, 0, cz - 0.2], [0.5, 0.012, 0, cz + 0.32], [0.012, 0.52, -0.25, cz + 0.06], [0.012, 0.52, 0.25, cz + 0.06]]) d.add(part(rbox(w, 0.006, dd, 0.003), m.dark, x, roofAt(x, z) + 0.001, z));
-  d.add(part(new THREE.SphereGeometry(0.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), std(K, { color: '#f4f4f2', roughness: 0.5 }), 0, roofAt(0, cz + 0.75) - 0.012, cz + 0.75));
+  d.add(part(new G.SphereGeometry(0.07, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), std(K, { color: '#f4f4f2', roughness: 0.5 }), 0, roofAt(0, cz + 0.75) - 0.012, cz + 0.75));
   for (const sx of [-0.15, 0.15]) K.antenna(d, m, sx, roofAt(sx, cz + 0.95) - 0.02, cz + 0.95, 0.75, 0.12);
   for (const sx of [-1, 1]) {
     const x = sx * (halfW(cy + 0.2, cz + 0.2) + 0.03);
     d.add(part(rbox(0.07, 0.06, 0.12, 0.02), m.dark, x, cy + 0.2, cz + 0.2));
-    d.add(part(new THREE.CircleGeometry(0.018, 12), m.window, x, cy + 0.2, cz + 0.261));
+    d.add(part(new G.CircleGeometry(0.018, 12), m.window, x, cy + 0.2, cz + 0.261));
   }
   // yellow RESCUE arrows on the deck, pointing at the canopy from both sides
   const rescue = K.decalMat(stencilTex(K, 'rescue', 'RESCUE', { bg: '#ffd21f', fg: '#111111', arrow: true }));
@@ -1435,7 +1435,7 @@ function racecatDetails(d, def, m, K, c) {
     d.add(part(new THREE.PlaneGeometry(0.4, 0.1), rescue, x, yDeck(x, z) + 0.006, z, -Math.PI / 2, 0, sd > 0 ? Math.PI : 0));
   }
   // deck: lifting eyes, NACA ducts, the extinguisher pull, grilles in the scoops
-  for (const [x, z] of [[-0.9, -2.3], [0.9, -2.3], [-0.95, 2.9], [0.95, 2.9]]) d.add(part(new THREE.TorusGeometry(0.04, 0.01, 6, 14), m.metal, x, yDeck(x, z) + 0.02, z, 0, Math.PI / 2, 0));
+  for (const [x, z] of [[-0.9, -2.3], [0.9, -2.3], [-0.95, 2.9], [0.95, 2.9]]) d.add(part(new G.TorusGeometry(0.04, 0.01, 6, 14), m.metal, x, yDeck(x, z) + 0.02, z, 0, Math.PI / 2, 0));
   for (const sx of [-0.85, 0.85]) {
     const duct = new THREE.Shape([new THREE.Vector2(-0.04, 0), new THREE.Vector2(0.04, 0), new THREE.Vector2(0.08, 0.36), new THREE.Vector2(-0.08, 0.36)]);
     d.add(part(new THREE.ShapeGeometry(duct), m.dark, sx, yDeck(sx, 1.2) + 0.005, 1.0, -Math.PI / 2));
@@ -1452,16 +1452,16 @@ function racecatDetails(d, def, m, K, c) {
   const nameR = K.decalMat(textTex(K, 'vortexR', 'VORTEX', { color: '#ffffff', italic: 0.2 }), def.colors.accent);
   for (const sx of [-1, 1]) d.add(part(new THREE.PlaneGeometry(0.9, 0.225), nameR, sx * (1.24 - 0.062), c.finTop - 0.55, 3.95, 0, (-sx * Math.PI) / 2, 0));
   d.add(part(new THREE.PlaneGeometry(0.56, 0.14), nameW, 0, 0.215, L / 2 + 0.004));
-  for (const [x, z] of [[-0.6, 1.45], [0.6, 1.45], [-0.6, 3.55], [0.6, 3.55]]) d.add(part(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 10), m.metal, x, yDeck(x, z) + 0.075, z));
+  for (const [x, z] of [[-0.6, 1.45], [0.6, 1.45], [-0.6, 3.55], [0.6, 3.55]]) d.add(part(new G.CylinderGeometry(0.018, 0.018, 0.012, 10), m.metal, x, yDeck(x, z) + 0.075, z));
   // red race light on the wing, white stern light, tow eyes at the bows
   if (m.brake) K.brakeLight(d, m, 0, finTop - 0.06, 4.575, 0.7, [-0.3, 0.3]);
   lamp(d, '#fff4dc', 0, finTop - 0.0, 4.4, 0.025, 0.22);
   for (const sx of [-1, 1]) {
     const z = -L / 2 + 0.12, s = c.sAt(z);
-    d.add(part(new THREE.TorusGeometry(0.035, 0.009, 6, 14), m.metal, sx * c.SX, lerp(s.yk, s.yd, 0.45), z - 0.02));
+    d.add(part(new G.TorusGeometry(0.035, 0.009, 6, 14), m.metal, sx * c.SX, lerp(s.yk, s.yd, 0.45), z - 0.02));
   }
   // fuel and oil filler caps on the engine hatch, a grab handle by the canopy
-  for (const x of [-0.3, 0.3]) d.add(part(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 16), m.metal, x, yDeck(x, 3.1) + 0.077, 3.1));
+  for (const x of [-0.3, 0.3]) d.add(part(new G.CylinderGeometry(0.045, 0.045, 0.012, 16), m.metal, x, yDeck(x, 3.1) + 0.077, 3.1));
   d.add(part(tubeGeo([[0.55, yDeck(0.55, cz - 0.2), cz - 0.2], [0.56, yDeck(0.56, cz) + 0.05, cz], [0.55, yDeck(0.55, cz + 0.2), cz + 0.2]], 0.012, 6), m.metal));
 }
 
@@ -1513,18 +1513,18 @@ function jetboat(def, m, fx, K) {
   g.add(cp);
   // the turbojet: painted nacelle, bare hot section, chrome intake lip with the compressor inside
   const N = { y: 1.02, z0: 0.32, z1: 3.55 };
-  const prof = (pts) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 40).rotateX(Math.PI / 2);
+  const prof = (pts) => new G.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 40).rotateX(Math.PI / 2);
   const front = prof([[0.415, N.z0 + 0.02], [0.432, 0.6], [0.444, 1.1], [0.446, 1.7], [0.44, 2.3], [0.432, 2.6]]);
   g.add(part(front, m.main, 0, N.y, 0));
   const heat = std(K, { color: '#ffffff', map: heatTex(K), metalness: 1, roughness: 0.28 });
   g.add(part(prof([[0.432, 2.6], [0.42, 3.0], [0.395, 3.3], [0.37, N.z1]]), heat, 0, N.y, 0));
-  g.add(part(new THREE.TorusGeometry(0.4, 0.028, 12, 40), m.metal, 0, N.y, N.z0));
-  g.add(part(new THREE.CylinderGeometry(0.385, 0.385, 0.5, 40, 1, true), m.dark, 0, N.y, N.z0 + 0.25, Math.PI / 2));
-  g.add(part(new THREE.CircleGeometry(0.385, 40), m.dark, 0, N.y, N.z0 + 0.5, 0, Math.PI, 0));
-  g.add(part(new THREE.ConeGeometry(0.13, 0.26, 24), m.metal, 0, N.y, N.z0 + 0.36, -Math.PI / 2));
+  g.add(part(new G.TorusGeometry(0.4, 0.028, 12, 40), m.metal, 0, N.y, N.z0));
+  g.add(part(new G.CylinderGeometry(0.385, 0.385, 0.5, 40, 1, true), m.dark, 0, N.y, N.z0 + 0.25, Math.PI / 2));
+  g.add(part(new G.CircleGeometry(0.385, 40), m.dark, 0, N.y, N.z0 + 0.5, 0, Math.PI, 0));
+  g.add(part(new G.ConeGeometry(0.13, 0.26, 24), m.metal, 0, N.y, N.z0 + 0.36, -Math.PI / 2));
   // compressor fan: 22 twisted blades round a hub, one merged mesh that spins with the throttle
   const fanProto = new THREE.Group();
-  fanProto.add(part(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 24), m.brushed, 0, 0, 0, Math.PI / 2));
+  fanProto.add(part(new G.CylinderGeometry(0.11, 0.11, 0.07, 24), m.brushed, 0, 0, 0, Math.PI / 2));
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2;
     const bl = part(rbox(0.012, 0.25, 0.06, 0.004), m.brushed);
@@ -1538,20 +1538,22 @@ function jetboat(def, m, fx, K) {
   g.add(fan);
   fx.props.push(fan);
   // convergent nozzle petals, the glowing exhaust and its afterburner flame (it grows with throttle and nitro)
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
+  const petals = look.hyper ? 30 : 14;
+  for (let i = 0; i < petals; i++) {
+    const a = (i / petals) * Math.PI * 2;
     const pet = new THREE.Group();
     pet.position.set(0, N.y, N.z1);
     pet.rotation.z = a;
-    const p = part(rbox(0.17, 0.014, 0.46, 0.005), heat, 0, 0.355, 0.22);
+    const p = part(rbox((0.17 * 14) / petals, 0.014, 0.46, 0.005), heat, 0, 0.355, 0.22);
     p.rotation.x = 0.13;
     pet.add(p);
     g.add(pet);
   }
-  g.add(part(new THREE.CylinderGeometry(0.3, 0.3, 0.3, 32, 1, true), m.dark, 0, N.y, N.z1 + 0.15, Math.PI / 2));
+  g.add(part(new G.CylinderGeometry(0.3, 0.3, 0.3, 32, 1, true), m.dark, 0, N.y, N.z1 + 0.15, Math.PI / 2));
   const glowMat = new THREE.MeshBasicMaterial({ color: '#ffb46a', toneMapped: false });
-  g.add(part(new THREE.CircleGeometry(0.29, 32), glowMat, 0, N.y, N.z1 + 0.2));
-  g.add(part(new THREE.ConeGeometry(0.11, 0.3, 20), heat, 0, N.y, N.z1 + 0.12, Math.PI / 2));
+  glowMat.userData.hot = true;
+  g.add(part(new G.CircleGeometry(0.29, 32), glowMat, 0, N.y, N.z1 + 0.2));
+  g.add(part(new G.ConeGeometry(0.11, 0.3, 20), heat, 0, N.y, N.z1 + 0.12, Math.PI / 2));
   const hal = new THREE.Sprite(new THREE.SpriteMaterial({ map: K.haloTex(), color: '#ff9a4a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.7 }));
   hal.position.set(0, N.y, N.z1 + 0.55);
   hal.userData.base = 1.5;
@@ -1560,7 +1562,7 @@ function jetboat(def, m, fx, K) {
   fx.halos.push(hal);
   const flameMat = new THREE.MeshBasicMaterial({ map: flameTex(K), color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: DS });
   const coreMat = new THREE.MeshBasicMaterial({ map: flameTex(K), color: '#9fd8ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: DS });
-  const cone = new THREE.LatheGeometry([new THREE.Vector2(1, 0), new THREE.Vector2(0.86, 0.3), new THREE.Vector2(0.52, 0.7), new THREE.Vector2(0.001, 1)], 24).rotateX(Math.PI / 2);
+  const cone = new G.LatheGeometry([new THREE.Vector2(1, 0), new THREE.Vector2(0.86, 0.3), new THREE.Vector2(0.52, 0.7), new THREE.Vector2(0.001, 1)], 24).rotateX(Math.PI / 2);
   for (const [mat, wid, len] of [[flameMat, 0.28, 3.2], [coreMat, 0.16, 1.7]]) {
     const f = new THREE.Mesh(cone, mat);
     f.position.set(0, N.y, N.z1 + 0.32);
@@ -1581,7 +1583,7 @@ function jetboat(def, m, fx, K) {
   g.add(part(K.finGeo([[3.45, ys + 0.02], [4.1, ys + 0.02], [4.05, ys - 0.3], [3.72, ys - 0.3]], 0.03), m.brushed));
   g.add(part(rbox(0.52, 0.04, 0.6, 0.015), m.dark, 0, ys - 0.005, 3.85));
   const nose = fs[fs.length - 1];
-  g.add(part(new THREE.CylinderGeometry(0.004, 0.012, 0.6, 8), m.metal, 0, nose.yd - 0.03, nose.z - 0.3, -Math.PI / 2));
+  g.add(part(new G.CylinderGeometry(0.004, 0.012, 0.6, 8), m.metal, 0, nose.yd - 0.03, nose.z - 0.3, -Math.PI / 2));
   // the name wrapped round the nacelle
   const nameMat = K.decalMat(textTex(K, 'comet', 'COMET', { color: '#ffffff', italic: 0.18 }), def.colors.accent);
   for (const sd of [-1, 1]) g.add(part(wrapDecal(K, 0.452, N.y + 0.03, 1.05, 2.25, 0.62, sd), nameMat));
@@ -1606,19 +1608,19 @@ function jetboatDetails(d, def, m, K, c) {
   d.add(wh);
   K.canopyFrames(d, m.metal, [0, yc, zc], 0.4, 0.38, 0.68, [-0.75, 0.75], 0.012);
   // engine: panel lines, fuel and sensor lines with clamps, the intake warning
-  for (const z of [0.95, 1.7, 2.45]) d.add(part(new THREE.TorusGeometry(0.447, 0.004, 4, 40), m.dark, 0, N.y, z));
+  for (const z of [0.95, 1.7, 2.45]) d.add(part(new G.TorusGeometry(0.447, 0.004, 4, 40), m.dark, 0, N.y, z));
   const danger = K.decalMat(stencilTex(K, 'intake', 'DANGER  JET INTAKE', { bg: '#ffffff', fg: '#c8191c' }));
   const noStep = K.decalMat(stencilTex(K, 'nostep', 'NO STEP', { bg: '#ffffff', fg: '#111111' }));
   for (const sd of [-1, 1]) {
     const pts = [];
     for (let i = 0; i <= 8; i++) { const z = lerp(0.7, 3.2, i / 8), r = 0.46 - (z > 2.6 ? (z - 2.6) * 0.06 : 0); pts.push([sd * r * Math.cos(0.5), N.y - r * Math.sin(0.5), z]); }
     d.add(part(tubeGeo(pts, 0.012, 6, false, 2), m.brushed));
-    for (const z of [1.0, 1.8, 2.6]) d.add(part(new THREE.TorusGeometry(0.016, 0.005, 5, 10), m.dark, sd * 0.4, N.y - 0.22, z, 0, 0, 0));
+    for (const z of [1.0, 1.8, 2.6]) d.add(part(new G.TorusGeometry(0.016, 0.005, 5, 10), m.dark, sd * 0.4, N.y - 0.22, z, 0, 0, 0));
     d.add(part(wrapDecal(K, 0.452, N.y - 0.2, 0.55, 1.0, 0.18, sd), danger));
     // NO STEP on the wing struts (on the top of the aerofoil, just behind its thickest part)
     d.add(part(new THREE.PlaneGeometry(0.28, 0.07), noStep, sd * 0.72, 0.281, -1.95, -Math.PI / 2));
   }
-  d.add(part(new THREE.TorusGeometry(0.432, 0.012, 6, 40), std(K, { color: '#d21d1d', roughness: 0.4 }), 0, N.y, N.z0 + 0.09));
+  d.add(part(new G.TorusGeometry(0.432, 0.012, 6, 40), std(K, { color: '#d21d1d', roughness: 0.4 }), 0, N.y, N.z0 + 0.09));
   const rescue = K.decalMat(stencilTex(K, 'rescue', 'RESCUE', { bg: '#ffd21f', fg: '#111111', arrow: true }));
   d.add(part(new THREE.PlaneGeometry(0.3, 0.075), rescue, 0.34, K.deckY(K.secAt(fs, zc + 0.75), 0.34) + 0.004, zc + 0.75, -Math.PI / 2, 0, Math.PI / 2));
   // fin: rudder hinge line, tail light and antenna; brake light under the tail
