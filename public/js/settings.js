@@ -21,7 +21,7 @@ const INFO = {
 };
 
 export function setupSettings({ renderer, scene, camera, world, game, gfx, sound, app, onChange }) {
-  let hyper = null, busy = false, open = false;
+  let hyper = null, busy = false, open = false, lost = false;
 
   /* ---------------------------------------------------------- hyper realistic on / off */
 
@@ -41,10 +41,11 @@ export function setupSettings({ renderer, scene, camera, world, game, gfx, sound
       game.setQuality(true);
       gfx.onScale = (s) => hyper.setScale(s);
       gfx.onStruggle = () => toast('HYPER REALISTIC is very heavy for this device. For a smoother game, choose HIGH or AUTO in SETTINGS.', 'info', 9000);
+      gfx.phone = hyper.q.name === 'phone';
       gfx.setMode('hyper');
       hyper.enable();
       await hyper.ready((p, t) => step(0.76 + p * 0.24, t));
-      setTimeout(() => store.set(KEY_TRY, null), 4000); // it runs: forget about failed starts
+      setTimeout(() => { if (!lost) store.set(KEY_TRY, null); }, 4000); // it runs: forget about failed starts
       return true;
     } catch (e) {
       console.error('Hyper realistic graphics could not start:', e);
@@ -108,11 +109,12 @@ export function setupSettings({ renderer, scene, camera, world, game, gfx, sound
     }
     render();
   }
-  window.addEventListener('pagehide', () => { if (!busy) store.set(KEY_TRY, null); });
+  window.addEventListener('pagehide', () => { if (!busy && !lost) store.set(KEY_TRY, null); });
 
   // the graphics card gave up (usually: out of memory). Start again; if it keeps happening, without hyper.
   renderer.domElement.addEventListener('webglcontextlost', () => {
     if (!hyper || !hyper.on) return;
+    lost = true; // (leaving the page now must not wipe the note for the next start)
     const last = parseInt(store.get(KEY_LOST), 10) || 0;
     store.set(KEY_LOST, String(Date.now()));
     if (Date.now() - last < 10 * 60000) store.set(KEY_TRY, '2');

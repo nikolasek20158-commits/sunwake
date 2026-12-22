@@ -199,6 +199,48 @@ export class Post {
         c += g * 0.018 * (1.0 - 0.6 * dot(c, vec3(0.33)));
         o = vec4(c, 1.0);
       }`, { t: tx(), px: v2(), res: v2(), uT: { value: 0 }, uSharp: { value: 0.17 }, uCA: { value: 0.005 } });
+
+    // Phones: their screens have two or three times as many pixels as the picture. This enlarges along the edges of things:
+    // it finds out which way an edge runs at every spot and smooths only in that direction, so nothing shows steps or dots.
+    if (q.name === 'phone') {
+      this.mOut.dispose();
+      this.mOut = pass(`uniform sampler2D t; uniform vec2 px, res; uniform float uT, uSharp;
+        float L(vec3 c) { return dot(c, vec3(0.30, 0.59, 0.11)); }
+        float h(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        vec2 g; float across, along; vec4 sum, wide;
+        void add(vec3 c, vec2 d) {
+          vec2 e = vec2(dot(d, g) * across, (d.y * g.x - d.x * g.y) * along);
+          float r2 = min(dot(e, e), 4.0), r = sqrt(r2);
+          float w = r < 1.0 ? 1.0 + r2 * (1.5 * r - 2.5) : 2.0 - 4.0 * r + 2.5 * r2 - 0.5 * r2 * r;
+          sum += vec4(c, 1.0) * w;
+          float v = max(0.0, 1.0 - dot(d, d) * 0.20);
+          wide += vec4(c, 1.0) * v * v;
+        }
+        void main() {
+          vec2 p = vUv / px - 0.5, f = fract(p);
+          ivec2 i = ivec2(floor(p)), m = textureSize(t, 0) - 1;
+          #define T(x, y) texelFetch(t, clamp(i + ivec2(x, y), ivec2(0), m), 0).rgb
+          vec3 n1 = T(0, -1), n2 = T(1, -1), w1 = T(-1, 0), a = T(0, 0), b = T(1, 0), e1 = T(2, 0), w2 = T(-1, 1), c = T(0, 1), d = T(1, 1), e2 = T(2, 1), s1 = T(0, 2), s2 = T(1, 2);
+          float la = L(a), lb = L(b), lc = L(c), ld = L(d);
+          vec4 k = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+          vec4 gx = vec4(lb - L(w1), L(e1) - la, ld - L(w2), L(e2) - lc), gy = vec4(lc - L(n1), ld - L(n2), L(s1) - la, L(s2) - lb);
+          float A = dot(k, gx * gx), B = dot(k, gx * gy), C = dot(k, gy * gy), D = sqrt((A - C) * (A - C) + 4.0 * B * B);
+          float clear = D / (A + C + 1e-4) * smoothstep(0.0006, 0.012, A + C);     // is there an edge, and does it have one direction?
+          g = A >= C ? vec2(A - C + D, 2.0 * B) : vec2(2.0 * B, C - A + D);
+          g = dot(g, g) > 1e-12 ? normalize(g) : vec2(1.0, 0.0);
+          across = 1.0 + 0.12 * clear; along = 1.0 - 0.52 * clear;
+          sum = wide = vec4(0.0);
+          add(n1, vec2(0, -1) - f); add(n2, vec2(1, -1) - f); add(w1, vec2(-1, 0) - f); add(a, -f); add(b, vec2(1, 0) - f); add(e1, vec2(2, 0) - f);
+          add(w2, vec2(-1, 1) - f); add(c, vec2(0, 1) - f); add(d, vec2(1, 1) - f); add(e2, vec2(2, 1) - f); add(s1, vec2(0, 2) - f); add(s2, vec2(1, 2) - f);
+          vec3 lo = min(min(a, b), min(c, d)), hi = max(max(a, b), max(c, d)), o3 = clamp(sum.rgb / sum.w, lo, hi);
+          // sharpen fine detail; edges are sharp already
+          vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-3), 0.0, 1.0));
+          o3 += (o3 - wide.rgb / wide.w) * amp * uSharp * (1.0 - 0.75 * clear);
+          float n = h(gl_FragCoord.xy + fract(uT) * 517.0) + h(gl_FragCoord.xy * 1.31 + fract(uT * 1.7) * 311.0) - 1.0;
+          o3 += n * 0.016 * (1.0 - 0.6 * dot(o3, vec3(0.33)));
+          o = vec4(clamp(o3, 0.0, 1.0), 1.0);
+        }`, { t: tx(), px: v2(), res: v2(), uT: { value: 0 }, uSharp: { value: 0.9 } });
+    }
   }
 
   resize(w, h) {

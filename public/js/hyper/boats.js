@@ -131,10 +131,73 @@ reflectedLight.indirectSpecular *= mix(0.16 + 0.1 * hAO, 1.0, gRef);
 
 /* ------------------------------------------------------------------ */
 
+/** The same shape with fewer triangles: all points in one small cell (that face the same way) become one point. */
+function simpler(geo, cell) {
+  const P = geo.attributes.position.array, N = geo.attributes.normal.array, n = geo.attributes.position.count, I = geo.index ? geo.index.array : Uint32Array.from({ length: n }, (_, i) => i);
+  const first = new Map(), to = new Uint32Array(n), q = (v) => Math.round(v / cell) + 512;
+  for (let i = 0; i < n; i++) {
+    const a = i * 3, x = Math.abs(N[a]), y = Math.abs(N[a + 1]), z = Math.abs(N[a + 2]);
+    const side = x > y && x > z ? (N[a] > 0 ? 0 : 1) : y > z ? (N[a + 1] > 0 ? 2 : 3) : N[a + 2] > 0 ? 4 : 5;
+    const key = ((q(P[a]) * 1024 + q(P[a + 1])) * 1024 + q(P[a + 2])) * 6 + side, f = first.get(key);
+    if (f === undefined) first.set(key, i);
+    to[i] = f === undefined ? i : f;
+  }
+  const out = [];
+  for (let k = 0; k + 2 < I.length; k += 3) {
+    const a = to[I[k]], b = to[I[k + 1]], c = to[I[k + 2]];
+    if (a !== b && b !== c && a !== c) out.push(a, b, c);
+  }
+  return n < 65536 ? new Uint16Array(out) : new Uint32Array(out);
+}
+
+/** Several parts as one mesh with the average colour of each. */
+function onePiece(parts, cell) {
+  const pos = [], nor = [], col = [], idx = [], c = new THREE.Color(), v = new THREE.Vector3(), nm = new THREE.Matrix3();
+  for (const o of parts) {
+    const g = o.geometry, m = o.material, P = g.attributes.position, N = g.attributes.normal, I = simpler(g, cell), at = new Map();
+    c.copy(m.color || c.set('#888888')).multiply(average(m.map)).multiplyScalar(m.metalness > 0.6 ? 0.55 : 1);
+    nm.getNormalMatrix(o.matrixWorld);
+    for (const k of I) {
+      let n = at.get(k);
+      if (n === undefined) {
+        at.set(k, (n = pos.length / 3));
+        v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z);
+        v.fromBufferAttribute(N, k).applyMatrix3(nm).normalize(); nor.push(v.x, v.y, v.z);
+        col.push(c.r, c.g, c.b);
+      }
+      idx.push(n);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+
+const averages = new Map();
+function average(map) {
+  if (!map || !map.image || !map.image.getContext) return averages.get(null) || averages.set(null, new THREE.Color(1, 1, 1)).get(null);
+  if (!averages.has(map)) {
+    const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+    c.width = c.height = 8;
+    x.drawImage(map.image, 0, 0, 8, 8);
+    const d = x.getImageData(0, 0, 8, 8).data, s = [0, 0, 0];
+    for (let i = 0; i < 256; i++) if (i % 4 < 3) s[i % 4] += d[i] / 255 / 64;
+    averages.set(map, new THREE.Color().setRGB(s[0], s[1], s[2], THREE.SRGBColorSpace));
+  }
+  return averages.get(map);
+}
+
 export class Boats {
   constructor(gpu, q) {
     this.gpu = gpu;
     this.vols = new Map();
+    this.lites = new Map(); // (phones) the simpler version of each type of boat
+    this.plain = hyperize(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide }), { mask: 0 });
+    this.plain.userData.shared = true;
     this.solo = new THREE.Scene(); // draws one boat by itself
     this.solo.matrixWorldAutoUpdate = false;
     this.depth = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
@@ -384,6 +447,63 @@ export class Boats {
     return m;
   }
 
+  /* ---------------------------------------------------------- less work for phones */
+
+  /**
+   * Phones: a second, much simpler version of the boat. Its mirror image, its shadow on the sea and boats far away are only a few pixels
+   * big, so nobody sees the difference, but the phone has a lot less to draw and stays cooler.
+   */
+  lighten(model, def) {
+    const U = model.userData, M = U.mats, big = def.length > 20, cell = big ? 0.16 : 0.075, full = [], lite = [], rest = [], parts = [];
+    let types = this.lites.get(def.id);
+    if (!types) this.lites.set(def.id, (types = { index: [], one: null }));
+    model.updateMatrixWorld(true);
+    model.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || !(o.layers.mask & (1 << LAYER.SHADOW))) return;
+      let fine = false, moves = false;
+      for (let p = o; p; p = p.parent) { if (p === U.detail) fine = true; if (p.userData.keep) moves = true; }
+      const painted = o.material === M.main || o.material === M.accent || o.material === M.stripe;
+      if (moves || (fine && !big)) { o.layers.disable(LAYER.MIRROR); if (!moves) rest.push(o); return; } // propellers, rails, cleats, screws
+      if (o.geometry.index && o.geometry.index.count > 1500) full.push(o); else { rest.push(o); if (painted) return; }
+      if (!painted) { parts.push(o); o.layers.disable(LAYER.MIRROR); }
+    });
+    // the same parts with fewer triangles
+    for (const [i, o] of full.entries()) {
+      const g = new THREE.BufferGeometry();
+      for (const k in o.geometry.attributes) g.setAttribute(k, o.geometry.attributes[k]);
+      if (!types.index[i]) types.index[i] = simpler(o.geometry, cell);
+      g.setIndex(new THREE.BufferAttribute(types.index[i], 1));
+      g.boundingSphere = o.geometry.boundingSphere;
+      const l = new THREE.Mesh(g, o.material);
+      l.renderOrder = o.renderOrder;
+      l.position.copy(o.position); l.quaternion.copy(o.quaternion); l.scale.copy(o.scale);
+      l.layers.mask = 0;
+      if (o.layers.isEnabled(LAYER.MIRROR)) { o.layers.disable(LAYER.MIRROR); l.layers.enable(LAYER.MIRROR); } // painted: keeps the player's own colour
+      lite.push(l);
+    }
+    full.forEach((o, i) => o.parent.add(lite[i]));
+    // everything that is not painted, in one single piece, for the mirror image and the shadow
+    if (!types.one) types.one = onePiece(parts, cell);
+    const one = new THREE.Mesh(types.one, this.plain);
+    one.layers.set(LAYER.MIRROR);
+    model.add(one);
+    const far = 26 + def.length * 2.2;
+    U.lite = { full, lite, rest, one, far: false, best: true, d2: far * far };
+    if (!big) U.detailDist2 = Math.min(U.detailDist2, far * far); // (the yacht keeps its flag and furniture much longer)
+  }
+
+  /** far: draw the simple version. best: the boat with the sharp shadow, which needs every part. */
+  level(L, far, best) {
+    if (L.far === far && L.best === best) return;
+    L.far = far;
+    L.best = best;
+    const set = (o, l, on) => { if (on) o.layers.enable(l); else o.layers.disable(l); };
+    for (const o of L.full) { set(o, 0, !far); set(o, LAYER.SHADOW, best); }
+    for (const o of L.rest) set(o, LAYER.SHADOW, best);
+    for (const o of L.lite) { set(o, 0, far); set(o, LAYER.SHADOW, !best && o.layers.isEnabled(LAYER.MIRROR)); }
+    set(L.one, LAYER.SHADOW, !best);
+  }
+
   /* ---------------------------------------------------------- every frame */
 
   /** boats: all the boats in sight. Returns the one that gets the sharp shadow. */
@@ -405,7 +525,12 @@ export class Boats {
       // each type of boat is measured the first time one is seen
       if (!u.uVol.value) this.measure(m);
     }
-    if (best && bd < 120 * 120) {
+    if (best && bd >= 120 * 120) best = null;
+    for (const b of list) {
+      const L = b.model.userData.lite;
+      if (L) this.level(L, b.model.position.distanceToSquared(camera.position) > L.d2, b === best);
+    }
+    if (best) {
       const u = best.model.userData.hy;
       u.uCl.value = Math.max(1, best.def.length / 14);
       return best.model;
@@ -416,6 +541,7 @@ export class Boats {
   measure(m) {
     const u = m.userData.hy, d = m.userData.detail, was = d && d.visible;
     if (d) d.visible = true;
+    if (m.userData.lite) this.level(m.userData.lite, false, true);
     const v = this.volume(m.userData.def.id, m);
     if (d) d.visible = was;
     u.uVol.value = v.rt.texture;
@@ -428,6 +554,9 @@ export class Boats {
   dispose() {
     for (const v of this.vols.values()) v.rt.dispose();
     this.vols.clear();
+    for (const l of this.lites.values()) if (l.one) l.one.dispose();
+    this.lites.clear();
+    this.plain.dispose();
     this.fill.dispose();
     this.mend.dispose();
     this.depth.dispose();

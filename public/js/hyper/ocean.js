@@ -243,6 +243,22 @@ void main() {
     float t = 5.0 + dist * 0.35;
     vec4 a = uMirVP * vec4(P + R * t, 1.0);
     vec2 m = a.xy / a.w * 0.5 + 0.5;
+#ifdef PHONE
+    // a small mirror image: blend the four nearest spots, so islands and boats end softly in the water instead of in steps
+    ivec2 ms = textureSize(uMirD, 0);
+    vec2 mq = clamp(m, -1.0, 2.0) * vec2(ms) - 0.5, mf = fract(mq);
+    ivec2 mi = ivec2(floor(mq));
+    #define MD(x, y) texelFetch(uMirD, clamp(mi + ivec2(x, y), ivec2(0), ms - 1), 0).r
+    vec4 md = vec4(MD(0, 0), MD(1, 0), MD(0, 1), MD(1, 1));
+    vec4 mw = vec4((1.0 - mf.x) * (1.0 - mf.y), mf.x * (1.0 - mf.y), (1.0 - mf.x) * mf.y, mf.x * mf.y) * step(md, vec4(0.99999));
+    float hit = mw.x + mw.y + mw.z + mw.w;
+    if (hit > 0.001) {
+      vec4 h = uMirInv * vec4(vec3(m, dot(mw, md) / hit) * 2.0 - 1.0, 1.0);
+      t = mix(t, clamp(dot(h.xyz / h.w - P, R), 0.3, 400.0), hit);
+      a = uMirVP * vec4(P + R * t, 1.0);
+      m = a.xy / a.w * 0.5 + 0.5;
+    }
+#else
     float dz = textureLod(uMirD, m, 0.0).r;
     if (dz < 0.99999) {
       vec4 h = uMirInv * vec4(vec3(m, dz) * 2.0 - 1.0, 1.0);
@@ -250,6 +266,7 @@ void main() {
       a = uMirVP * vec4(P + R * t, 1.0);
       m = a.xy / a.w * 0.5 + 0.5;
     }
+#endif
     float ml = clamp(0.4 + log2(1.0 + sg * 22.0), 0.0, 4.0);
     vec2 up = vec2(0.0, sg * 0.05);
     vec4 r1 = textureLod(uMir, m, ml), r2 = textureLod(uMir, m + up, ml), r3 = textureLod(uMir, m - up, ml);
@@ -414,7 +431,7 @@ export class Ocean {
       uBody: { value: new THREE.Vector3(0.0016, 0.0178, 0.0262) },
       uGust: { value: 1 },
     };
-    this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, ...DRY_STENCIL });
+    this.material = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, defines: phone ? { PHONE: 1 } : {}, ...DRY_STENCIL });
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;

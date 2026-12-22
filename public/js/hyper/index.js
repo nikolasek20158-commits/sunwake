@@ -25,7 +25,7 @@ export function tierOf() {
   try { force = localStorage.getItem('sw_hyper_tier'); } catch { /* private browsing */ }
   const small = force ? force === 'phone' : Math.min(screen.width, screen.height) < 600 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 2 && /Mac/.test(navigator.platform));
   return small
-    ? { name: 'phone', width: 3072, height: 576, passes: 2, noise: 64, samples: 2, shadowW: 2048, shadowH: 768, shadowR: 75, farW: 2048, farH: 512, env: 256, mirror: 0.35, tex: 512, plants: 0.4 }
+    ? { name: 'phone', width: 3072, height: 576, passes: 2, noise: 64, samples: 2, shadowW: 2048, shadowH: 768, shadowR: 75, farW: 2048, farH: 512, env: 256, mirror: 0.5, tex: 512, plants: 0.4 }
     : { name: 'full', width: 6144, height: 1024, passes: 3, noise: 128, samples: 4, shadowW: 4096, shadowH: 1536, shadowR: 105, farW: 4096, farH: 1024, env: 512, mirror: 0.5, tex: 1024, plants: 1 };
 }
 
@@ -285,6 +285,7 @@ export class Hyper {
   boat(model, def) {
     this.boats.skin(model, def, this.ocean.uniforms.uScene);
     this.dress(model, { mask: 0 });
+    if (this.q.name === 'phone') this.boats.lighten(model, def);
     this.fx.jets(model);
   }
 
@@ -347,7 +348,7 @@ export class Hyper {
     r.render(scene, camera);
     camera.layers.set(0);
 
-    this.post.render(this.main, camera, dt, { cut: this.cut, lens: this.fx.lens });
+    this.post.render(this.main, camera, dt, { cut: this.cut, lens: this.fx.lens, blur: this.q.name === 'phone' ? 0.55 : 1 });
     this.cut = false;
     r.setRenderTarget(null);
     scene.matrixWorldAutoUpdate = true;
